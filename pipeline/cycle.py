@@ -646,7 +646,7 @@ def polish(s, d):
 
 def draft(s, sources, feedback=None):
     d, usage = write(s, sources, feedback)
-    if 150 <= len(body_text(d).split()) < 560:
+    if len(d.get("sections") or []) >= 3 and len(body_text(d).split()) < 560:
         d, u2 = expand(s, sources, d)
         usage = {k: usage.get(k, 0) + u2.get(k, 0) for k in set(usage) | set(u2) if isinstance(usage.get(k, 0), (int, float))}
     return polish(s, d), usage
