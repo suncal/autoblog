@@ -27,7 +27,10 @@ fallthrough = true
 
 # Secrets (wrangler secret put): RUN_SECRET, ADMIN_PIN, GH_DISPATCH_TOKEN (fine-grained, actions:write on suncal/autoblog)
 
-# Every 30 min: Google News rank check, held-email sends; at :00 it also dispatches the GitHub newsroom cycle
+# Every 30 min: Google News rank check, held-email sends, and (CYCLE_MINUTES=30) the GitHub newsroom cycle
+[vars]
+CYCLE_MINUTES = "30"
+
 [triggers]
 crons = ["*/30 * * * *"]
 
