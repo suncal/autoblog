@@ -592,23 +592,35 @@ async function emailPosts(env, ids) {
   return ids.map((i) => rows.find((r) => r.id === i)).filter(Boolean);
 }
 
+const noCite = (t) => String(t).replace(/\s*\[\d{1,2}\]/g, "");
+
 function emailHtml(s, kind, posts, unsub = "#") {
   const base = pubBase(s), ac = s.accent || "#1d5bd6";
   const date = fmtET(now(), { dateStyle: "full" }).replace(" ET", "");
   const F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
   const SF = "font-family:Georgia,'Times New Roman',serif";
   const imgSrc = (p) => (p.image_id ? `${WORKER_ORIGIN}/img/${p.image_id}` : "");
+  const credit = (d) => imgCredit(s, d).replace(/<a /g, '<a style="color:#888" ');
+  const label = `<p style="${F};font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:0 0 6px">${esc(s.section || s.beat || "News")}</p>`;
+  // Newsletter convention (Morning Brew, The Morning, Semafor): one full-width 2:1-ish hero for the lead, small thumbnails or none below it.
   const story = (p, lead) => {
     const d = parse(p.data, {});
     const url = `${base}/${p.slug}`;
-    const tk = (d.takeaways || []).slice(0, 3);
-    return `<tr><td style="padding:${lead ? "0 0 28px" : "22px 0"};${lead ? "" : "border-top:1px solid #e6e6e6"}">
-${lead && imgSrc(p) ? `<a href="${esc(url)}"><img src="${imgSrc(p)}" width="140" alt="" style="display:block;width:140px;max-width:40%;height:auto;border-radius:6px;margin:0 0 14px"></a>` : ""}
-<a href="${esc(url)}" style="${SF};font-size:${lead ? 26 : 20}px;line-height:1.25;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
-<p style="${F};font-size:15px;line-height:1.55;color:#444;margin:8px 0 0">${esc(p.dek || "")}</p>
-${lead && tk.length ? `<ul style="${F};font-size:15px;line-height:1.55;color:#333;margin:12px 0 0;padding-left:20px">${tk.map((t) => `<li style="margin:0 0 4px">${esc(t)}</li>`).join("")}</ul>` : ""}
-<p style="margin:12px 0 0"><a href="${esc(url)}" style="${F};font-size:14px;font-weight:700;color:${esc(ac)};text-decoration:none">Read the full story →</a></p></td></tr>`;
+    const tk = (d.takeaways || []).slice(0, 3).map(noCite);
+    const more = `<p style="margin:12px 0 0"><a href="${esc(url)}" style="${F};font-size:14px;font-weight:700;color:${esc(ac)};text-decoration:none">Read the full story →</a></p>`;
+    if (lead) return `<tr><td style="padding:0 0 26px">
+${imgSrc(p) ? `<div style="max-height:300px;overflow:hidden;border-radius:8px"><a href="${esc(url)}"><img src="${imgSrc(p)}" width="560" alt="${esc(d.image_alt || p.title)}" style="display:block;width:100%;max-width:560px;height:auto;border:0"></a></div>
+<p style="${F};font-size:11px;line-height:1.4;color:#888;margin:6px 0 16px">${credit(d)}</p>` : ""}${label}
+<a href="${esc(url)}" style="${SF};font-size:26px;line-height:1.22;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
+<p style="${F};font-size:16px;line-height:1.6;color:#333;margin:10px 0 0">${esc(noCite(p.dek || ""))}</p>
+${tk.length ? `<p style="${F};font-size:13px;font-weight:700;color:#111;margin:16px 0 6px">Why it matters</p><ul style="${F};font-size:15px;line-height:1.55;color:#333;margin:0;padding-left:20px">${tk.map((t) => `<li style="margin:0 0 5px">${esc(t)}</li>`).join("")}</ul>` : ""}
+${more}</td></tr>`;
+    const th = imgSrc(p) ? `<td width="96" valign="top" style="padding:0 0 0 16px"><div style="width:96px;height:64px;overflow:hidden;border-radius:6px"><a href="${esc(url)}"><img src="${imgSrc(p)}" width="96" alt="" style="display:block;width:96px;height:auto;border:0"></a></div></td>` : "";
+    return `<tr><td style="padding:20px 0;border-top:1px solid #e6e6e6"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="top">${label}
+<a href="${esc(url)}" style="${SF};font-size:19px;line-height:1.3;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
+<p style="${F};font-size:15px;line-height:1.55;color:#444;margin:6px 0 0">${esc(noCite(p.dek || ""))}</p>${more}</td>${th}</tr></table></td></tr>`;
   };
+  const toc = posts.length > 2 ? `<tr><td style="padding:0 0 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f7f5;border-radius:8px"><tr><td style="padding:14px 16px"><p style="${F};font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#666;margin:0 0 8px">In today's brief</p>${posts.map((p) => `<p style="${F};font-size:14px;line-height:1.45;margin:0 0 5px"><a href="${esc(base)}/${esc(p.slug)}" style="color:#111;text-decoration:none">• ${esc(p.title)}</a></p>`).join("")}</td></tr></table></td></tr>` : "";
   const intro = kind === "welcome"
     ? `<tr><td style="padding:0 0 24px"><p style="${SF};font-size:28px;line-height:1.2;font-weight:700;color:#111;margin:0">Welcome to the ${esc(s.name)} Brief.</p>
 <p style="${F};font-size:16px;line-height:1.6;color:#333;margin:12px 0 0">Thanks for signing up. You'll get the stories that matter on ${esc(s.beat)}, each one checked against at least three independent sources and reviewed by an editor before it goes out.</p>
@@ -619,7 +631,7 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f3f1"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
-<tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
+<tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${toc}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
 <tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(base.replace(/^https?:\/\//, ""))}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
 <p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
 </table></td></tr></table></body></html>`;
@@ -777,12 +789,19 @@ async function handle(req, env, ctx) {
     }
     if (p === "/api/drafts" && m === "POST") {
       const b = await req.json();
-      const status = b.status === "rejected_qc" ? "rejected_qc" : "pending_review"; // the pipeline can never publish
+      // A clean pass (every gate passes with no warnings) publishes itself; anything with a warning waits for an editor.
+      const gates = Array.isArray(b.qc?.gates) ? b.qc.gates : [];
+      const human = gates.find((x) => /human approval/i.test(x.name || ""));
+      const clean = b.status !== "rejected_qc" && gates.length > 1 && gates.every((x) => x === human || (x.pass && !x.warn));
+      const status = b.status === "rejected_qc" ? "rejected_qc" : clean ? "published" : "pending_review";
+      if (clean && human) Object.assign(human, { pass: true, warn: false, detail: "Auto-published: every QC gate passed cleanly" });
       let slug = String(b.slug || "story").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
       if (await env.DB.prepare("SELECT 1 FROM posts WHERE site=? AND slug=?").bind(b.site, slug).first()) slug += "-" + Date.now().toString(36).slice(-4);
-      const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,data,qc,image_id,topic_key,sources,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(b.site, slug, b.title, b.dek, status, now(), JSON.stringify(b.data || {}), JSON.stringify(b.qc || {}), b.image_id || null, b.topic_key || "", JSON.stringify(b.sources || []), b.note || "").run();
-      return json({ id: r.meta.last_row_id, slug, status });
+      const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,published_at,data,qc,image_id,topic_key,sources,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(b.site, slug, b.title, b.dek, status, now(), status === "published" ? now() : null, JSON.stringify(b.data || {}), JSON.stringify(b.qc || {}), b.image_id || null, b.topic_key || "", JSON.stringify(b.sources || []), b.note || "").run();
+      const id = r.meta.last_row_id;
+      if (status === "published") { ctx.waitUntil(distribute(req, env, id)); ctx.waitUntil(queueBrief(env, id).catch(() => {})); }
+      return json({ id, slug, status });
     }
     if (p === "/api/runs" && m === "POST") {
       const b = await req.json();

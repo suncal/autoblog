@@ -2,7 +2,7 @@
 """AutoBlog cycle: feed -> cluster -> write -> QC -> image -> draft (pending human approval).
 
 Stdlib only. Runs hourly on GitHub Actions. The worker never lets this script publish:
-every passing draft lands as pending_review, every failing one as rejected_qc.
+a clean pass auto-publishes, a pass with warnings lands as pending_review, a failure as rejected_qc.
 
   AUTOBLOG_URL=... AUTOBLOG_SECRET=... python3 pipeline/cycle.py [--site bp] [--force] [--dry]
 """
@@ -838,6 +838,35 @@ def named_person(d):
     return t if t.upper() != "NONE" and 1 < len(t.split()) <= 4 and surname in text else ""
 
 
+def crop_wide(raw, ratio=16 / 9, top=0.25):
+    """Crop a photo to 16:9, keeping the upper part (where faces are) the way the
+    site's object-position 50% 25% does, so email clients without object-fit get
+    the same frame. Returns the input unchanged if Pillow is missing or it fails."""
+    try:
+        import io
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        w, h = im.size
+        if abs(w / h - ratio) < 0.02:
+            return raw
+        if w / h < ratio:
+            nh = round(w / ratio)
+            y = round((h - nh) * top)
+            im = im.crop((0, y, w, y + nh))
+        else:
+            nw = round(h * ratio)
+            x = (w - nw) // 2
+            im = im.crop((x, 0, x + nw, h))
+        if im.width > 1280:
+            im = im.resize((1280, round(1280 / ratio)), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=86, optimize=True)
+        return out.getvalue()
+    except Exception as e:
+        print(f"  crop skipped: {e}")
+        return raw
+
+
 def person_photo(d):
     """A freely licensed Wikimedia Commons portrait of the story's main person, with its credit, or None.
     Only Commons files under CC0, CC BY, CC BY-SA or public domain qualify; fair-use and non-free files never do."""
@@ -966,7 +995,8 @@ def run_site(s, args):
             pp = person_photo(d)
             if pp:
                 try:
-                    image_id = api("/api/images", raw=pp[0], ctype="image/png" if pp[0][:4] == b"\x89PNG" else "image/jpeg")["id"]
+                    cropped = crop_wide(pp[0])
+                    image_id = api("/api/images", raw=cropped, ctype="image/png" if cropped[:4] == b"\x89PNG" else "image/jpeg")["id"]
                 except Exception as e:
                     print(f"  person photo upload failed ({type(e).__name__}), using a generated scene")
                     pp = None
@@ -1002,7 +1032,7 @@ def run_site(s, args):
                                  "note": "" if ok else "failed: " + ", ".join(failed)})
         print(f"  -> draft #{res['id']} {res['status']}")
         if ok:
-            return f"drafted #{res['id']} for review: {d.get('title', '')[:90]}"
+            return f"{'published' if res['status'] == 'published' else 'drafted for review'} #{res['id']}: {d.get('title', '')[:90]}"
     return "attempted, drafts failed QC (see rejected_qc)" if writes else "no story with enough readable source text"
 
 
