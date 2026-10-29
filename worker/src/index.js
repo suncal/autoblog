@@ -71,6 +71,9 @@ const PROMO = {
   ld: { kicker: "LeapsDesk Pro", h: "Find long-dated calls worth holding.", feats: ["Daily LEAPS candidate scores", "Valuation, earnings and drawdown checks", "Built for 1 to 2 year positions"], cta: "See today's scores", url: "https://leapsdesk.com/", note: "$29/mo", art: "curve" },
   cr: { kicker: "Advertise on CryptoBorne", h: "Put your brand in front of crypto readers.", feats: ["Homepage and article placements", "Sponsored Daily Brief slots", "Clearly labeled, no paid coverage"], cta: "Ask about advertising", url: "/contribute?kind=ad", note: "Sponsorships open", art: "coin" },
   cb: { kicker: "CaratBase alerts", h: "Know the moment your stone's price moves.", feats: ["Pick your exact spec", "We email you when prices move", "Free to set up"], cta: "Set a free price alert", url: "https://caratbase.com/", note: "Free", art: "gem" },
+  aw: { kicker: "AlarmWake", h: "Wake up on time, right from your browser.", feats: ["Free online alarm clock", "No app or download", "Works on any device"], cta: "Set a free alarm", url: "https://alarmwake.com/", note: "Free", art: "curve" },
+  ps: { kicker: "PaySums calculator", h: "See your take-home pay before payday.", feats: ["Federal and state tax estimates", "Hourly or salary", "Free, no sign-up"], cta: "Calculate my paycheck", url: "https://paysums.com/", note: "Free", art: "bars" },
+  as: { kicker: "AscentWork", h: "Find employers that sponsor work visas.", feats: ["US, UK, Canada and Europe", "Search by country and role", "Visa routes explained"], cta: "Search sponsoring employers", url: "https://ascentwork.com/", note: "Free", art: "curve" },
 };
 const promo = (s) => { const p = PROMO[s.id]; return p ? (p.url.startsWith("/") ? { ...p, url: pubBase(s) + p.url } : p) : promoDefault(s); };
 const promoDefault = (s) => ({ kicker: s.name, h: s.cta_h, feats: [], cta: s.cta_text, url: s.cta_url, note: "", art: "bars" });
@@ -102,6 +105,9 @@ const DESKS = {
   ld: [["Earnings", /earnings|revenue|guidance|quarter|\beps\b|profit|results/i], ["Options", /\boptions? (market|trad|activity|volume|flow)|\bleaps\b|implied volatility|\bvix\b|strike price|options expir|call options|put options/i], ["Markets", /./]],
   cb: [["Lab-Grown", /lab[- ]?(grown|created)|synthetic|\bcvd\b|hpht/i], ["Trade", /tariff|export|import|de beers|\bmin(e|es|ing)\b|rough|retail|trade|sales|jewell?er/i], ["Prices", /./]],
   cr: [["Policy", /\bsec\b|regulat|\blaws?\b|\bbill\b|congress|\betfs?\b|lawsuit|court|\btax|policy|\bban/i], ["DeFi", /defi|protocol|staking|\bdex\b|ethereum|layer[- ]?2|stablecoin|liquidity|hack|exploit/i], ["Markets", /./]],
+  aw: [["Research", /study|studies|research|scientists|trial|journal|finds|linked/i], ["Health", /apnea|insomnia|disorder|melatonin|medic|health|heart|brain|dementia|teen|child/i], ["Sleep", /./]],
+  ps: [["Taxes", /\btax|irs|withholding|bracket|deduction|refund|filing/i], ["Wages", /wage|salary|raise|overtime|minimum|pay gap|jobs report|hiring/i], ["Money", /./]],
+  as: [["US Visas", /h-1b|uscis|green card|\bus\b|united states|american|trump|daca|\bopt\b/i], ["UK & Europe", /\buk\b|britain|british|home office|skilled worker|eu\b|europe|germany|netherlands|ireland|denmark|blue card/i], ["World", /./]],
 };
 // The headline decides first; tags only break a tie when the headline matches no specific desk.
 const deskFor = (s, post, d) => { const l = DESKS[s.id]; if (!l) return ""; const pick = (t) => l.slice(0, -1).find(([, re]) => re.test(t)); return (pick(post.title) || pick((d.tags || []).join(" ")) || l[l.length - 1])[0]; };

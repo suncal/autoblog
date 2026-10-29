@@ -6,6 +6,9 @@ workers_dev = true
 routes = [
   { pattern = "news.brightpeakads.com", custom_domain = true },
   { pattern = "caratbase.com/news*", zone_name = "caratbase.com" },
+  { pattern = "alarmwake.com/news*", zone_name = "alarmwake.com" },
+  { pattern = "paysums.com/news*", zone_name = "paysums.com" },
+  { pattern = "ascentwork.com/news*", zone_name = "ascentwork.com" },
   { pattern = "cryptoborne.com", custom_domain = true },
 ]
 
