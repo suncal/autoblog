@@ -897,7 +897,7 @@ def scene(d, avoid=""):
     msg = (f"Headline: {d.get('title', '')}\nSummary: {d.get('dek', '')}\nWriter's idea: {d.get('image_prompt', '')}\n{avoid}\n\n"
            "First decide what this story is actually about in the real world (the named company, institution, place, product or event) and what a "
            "reader would picture for it. Show THAT literally, never a pun on the words in the headline (a US green card story is the US immigration "
-           "office or the Statue of Liberty, not a green envelope; an Alphabet earnings story is Google's headquarters, not a helicopter). "
+           "office building seen from a low angle, not a green envelope; statues count as people, so never a statue; an Alphabet earnings story is Google's headquarters, not a helicopter). "
            "Describe ONE real-world scene a news photographer could shoot to illustrate this story, in 25-45 words. "
            "Make it a striking, scroll-stopping image a magazine would put on its cover: ONE bold, instantly readable hero subject "
            "(a symbolic object, product, machine, building or landmark) shown large in the centre of the frame, with a surprising "
@@ -1042,7 +1042,7 @@ def make_image(s, d, tries=6, want_rel=4):
     """Generate, inspect with a vision model, and retry with a new scene until a clean photo that clearly fits the story
     (relevance >= want_rel) passes; an off-topic try steers the next scene toward the story's own subject.
     Returns (id, bytes, tries, problems, verdict, status) where status is pass, warn (best usable try) or fail."""
-    avoid, best = "", None
+    avoid, best, ontopic = "", None, ""
     for n in range(1, tries + 1):
         prompt = scene(d, avoid)
         try:
@@ -1061,11 +1061,19 @@ def make_image(s, d, tries=6, want_rel=4):
             best = (rank, r["image"], why, v, prompt, "fail" if hard else "warn" if soft else "pass")
         if not why and rel >= want_rel:
             break
+        if rel >= want_rel and not hard:
+            ontopic = v.get("describe", "") or ontopic  # remember a subject that fits; later tries reframe it instead of swapping it
         fixes = []
-        if rel < want_rel:
+        if rel < want_rel and ontopic:
+            # swapping subjects to dodge signage is what kept landing on generic, off-topic scenes
+            fixes.append(f"it scored {rel}/5 for fitting this story; go back to this subject, which fitted: {ontopic[:160]}")
+        elif rel < want_rel:
             fixes.append(f"it scored {rel}/5 for fitting this story, so choose a different subject that a reader would connect to THIS story at a glance "
                          "(the specific company, institution, place, product or event in the headline), not a generic symbol of the industry")
-        if "text" in why:
+        if "text" in why and (rel >= want_rel or ontopic):
+            fixes.append("it had readable lettering or numbers on it; keep the same subject but frame it so no sign, inscription, screen or label is in shot: "
+                         "a tight crop of columns, stonework, a dome or a facade texture, a low angle against the sky, or a dusk silhouette, with every sign outside the frame")
+        elif "text" in why:
             fixes.append("it had readable lettering or numbers on it, so choose a subject that carries no writing at all by nature (architecture, landscape, machinery, weather, light)")
         if "cartoon" in why:
             fixes.append("it looked like a 3D render, so choose a real place or object a photographer could shoot on location")
