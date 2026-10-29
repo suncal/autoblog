@@ -50,9 +50,12 @@ const FEED_JS = "(()=>{const f=document.querySelector('.feed');if(!f||!('Interse
 // Article: progress bar + TOC for whichever story is on screen, then load the next older story underneath (max 5).
 const READ_JS = "(()=>{const b=document.querySelector('.prog i');let n=0,busy=0,cur=null;const arts=()=>[...document.querySelectorAll('.art')];const tick=()=>{const as=arts();let a=as[0];for(const x of as)if(x.getBoundingClientRect().top<innerHeight*0.4)a=x;const r=a.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/Math.max(1,r.height-innerHeight)));if(b)b.style.transform='scaleX('+p+')';if(a!==cur){cur=a;if(a.dataset.url&&location.href!==a.dataset.url)history.replaceState(null,'',a.dataset.url);if(a.dataset.title)document.title=a.dataset.title}const m=a.closest('main');const l=[...m.querySelectorAll('.rail a')];let c=null;for(const x of l){const t=document.getElementById(x.getAttribute('href').slice(1));if(t&&t.getBoundingClientRect().top<120)c=x}l.forEach(x=>x.classList.toggle('on',x===c))};addEventListener('scroll',tick,{passive:true});if(!('IntersectionObserver'in window)||!window.DOMParser)return;const io=new IntersectionObserver(async e=>{const s=e[0];if(!s.isIntersecting||busy)return;const last=arts().pop(),nx=last.dataset.next;const lk=document.querySelector('a.more.nx');if(!nx||n>=5){io.disconnect();return}busy=1;try{const r=await fetch(nx);if(!r.ok)throw 0;const d=new DOMParser().parseFromString(await r.text(),'text/html');const m=d.querySelector('main.ag');if(!m)throw 0;n++;const k='n'+n+'-';m.removeAttribute('id');m.querySelectorAll('[id]').forEach(x=>x.id=k+x.id);m.querySelectorAll('a[href^=\"#\"]').forEach(x=>x.setAttribute('href','#'+k+x.getAttribute('href').slice(1)));m.querySelectorAll('.nl,.band,.sad').forEach(x=>x.remove());const sep=document.createElement('div');sep.className='nxt-sep';sep.setAttribute('role','separator');sep.innerHTML='<span>Next story</span>';const at=lk||document.querySelectorAll('main.ag')[n-1];at.after(sep,m);if(lk){const nl=d.querySelector('a.more.nx');if(nl)m.after(nl);lk.remove()}io.unobserve(s);const z=document.querySelector('a.more.nx');if(z&&n<5)io.observe(z)}catch(_){io.disconnect()}busy=0},{rootMargin:'1200px 0px'});const z=document.querySelector('a.more.nx');if(z)io.observe(z);tick()})()";
 
+// Bing Webmaster Tools ownership tags, per site (public values, not secrets).
+const BING_VERIFY = { cr: "760AAD551433F1AC90658B8E73225E57" };
+
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title>${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
+<title>${esc(title)}</title>${BING_VERIFY[s?.id] ? `<meta name="msvalidate.01" content="${BING_VERIFY[s.id]}">` : ""}${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${head}</head>
@@ -443,6 +446,8 @@ async function renderFeed(req, env, s) {
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${esc(s.name)} News</title><link>${esc(base)}/</link><atom:link rel="self" href="${esc(base)}/feed.xml"/><atom:link rel="hub" href="${WEBSUB_HUB}"/><description>${esc(s.beat)}</description>${items}</channel></rss>`, { headers: { "content-type": "application/rss+xml; charset=utf-8" } });
 }
 
+// Sitemaps need W3C datetimes; SQLite's datetime('now') gives "YYYY-MM-DD HH:MM:SS" (UTC), which Google rejects as an invalid date.
+const w3cDate = (d) => (/^\d{4}-\d\d-\d\d \d/.test(d || "") ? d.replace(" ", "T") + "Z" : d);
 async function renderSitemap(req, env, only) {
   const sites = (only ? [only] : await allSites(env)).filter(indexable);
   let urls = [];
@@ -450,7 +455,7 @@ async function renderSitemap(req, env, only) {
     const base = siteBase(req, s);
     urls.push(`<url><loc>${esc(base)}/</loc></url>`);
     const rows = (await env.DB.prepare("SELECT slug,updated_at,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 1000").bind(s.id).all()).results;
-    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><lastmod>${esc(r.updated_at || r.published_at)}</lastmod></url>`));
+    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><lastmod>${esc(w3cDate(r.updated_at || r.published_at))}</lastmod></url>`));
   }
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
 }
@@ -463,7 +468,7 @@ async function renderNewsSitemap(req, env, only) {
   for (const s of sites) {
     const base = siteBase(req, s);
     const rows = (await env.DB.prepare("SELECT slug,title,published_at FROM posts WHERE site=? AND status='published' AND published_at>=? ORDER BY published_at DESC LIMIT 1000").bind(s.id, since).all()).results;
-    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><news:news><news:publication><news:name>${esc(s.name)}</news:name><news:language>${esc((s.hl || "en").slice(0, 2))}</news:language></news:publication><news:publication_date>${esc(r.published_at)}</news:publication_date><news:title>${esc(r.title)}</news:title></news:news></url>`));
+    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><news:news><news:publication><news:name>${esc(s.name)}</news:name><news:language>${esc((s.hl || "en").slice(0, 2))}</news:language></news:publication><news:publication_date>${esc(w3cDate(r.published_at))}</news:publication_date><news:title>${esc(r.title)}</news:title></news:news></url>`));
   }
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">${urls.join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
 }
@@ -471,6 +476,7 @@ async function renderNewsSitemap(req, env, only) {
 // ---------- distribution ----------
 // Runs on approve. Search engines only accept pings for a real domain, so until base_url is set we just log it.
 const WEBSUB_HUB = "https://pubsubhubbub.appspot.com/";
+const SEARCH_VERIFY = ["google35f8e220da744342.html"];
 const indexNowKey = async (env) => (await hmac(env, "indexnow")).slice(0, 32);
 const logDist = (env, postId, channel, status, detail = "") =>
   env.DB.prepare("INSERT INTO distribution (post_id, at, channel, status, detail) VALUES (?,?,?,?,?)").bind(postId, now(), channel, status, String(detail).slice(0, 300)).run();
@@ -1318,6 +1324,8 @@ async function handle(req, env, ctx) {
     if (rest === "") return Response.redirect(`${siteBase(req, s)}/`, 301);
     if (rest === "/robots.txt") return new Response(`User-agent: *\nAllow: /\nSitemap: ${siteBase(req, s)}/sitemap.xml\nSitemap: ${siteBase(req, s)}/news-sitemap.xml\n`);
     if (rest === "/sitemap.xml") return renderSitemap(req, env, s);
+    // Search Console HTML-file ownership check (one token per Google account; keep it served or verification lapses)
+    if (SEARCH_VERIFY.includes(rest.slice(1))) return new Response(`google-site-verification: ${rest.slice(1)}`);
     p = /^\/img\/\d+$/.test(rest) || rest === "/subscribe" || /^\/[0-9a-f]{32}\.txt$/.test(rest) ? rest : `/news/${s.id}${rest}`;
   }
 
