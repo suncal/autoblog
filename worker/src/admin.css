@@ -217,3 +217,11 @@ ul.srcs.pl li{grid-template-columns:minmax(0,1fr) 44px}
 .nowrap{white-space:nowrap}
 .aiqs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.aiq{display:inline-flex;gap:6px;align-items:baseline;padding:6px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px}.aiq b{font-family:"IBM Plex Mono",monospace}
 .rkl li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.rkl li>div{flex:1;min-width:0}.rkl .bar{width:3px;align-self:stretch;border-radius:2px}.rkl .p{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--ink)}.rkl span{display:block}
+.rkbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 14px;padding:10px 14px;border:1px solid var(--line,#e5e7eb);border-radius:10px}
+.rkbar .btn{margin-left:auto}
+.btn.sm{padding:6px 12px;font-size:13px}
+@keyframes rkfu{from{background:rgba(22,163,74,.28)}to{background:transparent}}
+@keyframes rkfd{from{background:rgba(220,38,38,.25)}to{background:transparent}}
+td.rkfu{animation:rkfu 3s ease-out}
+td.rkfd{animation:rkfd 3s ease-out}
+@media (prefers-reduced-motion:reduce){td.rkfu{animation:none;outline:2px solid #16a34a}td.rkfd{animation:none;outline:2px solid #dc2626}}

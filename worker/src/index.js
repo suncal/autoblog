@@ -62,8 +62,8 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ?
 // Per-site homepage layout. "cd" = dark markets layout with a live price ticker.
 const LAYOUT = { cr: "cd" };
 // Live coin prices straight from CoinGecko's free API in the reader's browser; the strip stays hidden if the fetch fails.
-const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const ids=[['bitcoin','BTC'],['ethereum','ETH'],['ripple','XRP'],['solana','SOL'],['binancecoin','BNB'],['dogecoin','DOGE'],['cardano','ADA'],['tron','TRX']];const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n.toFixed(4);async function go(){try{const j=await(await fetch('https://api.coingecko.com/api/v3/simple/price?ids='+ids.map(i=>i[0]).join(',')+'&vs_currencies=usd&include_24hr_change=true')).json();const h=ids.filter(i=>j[i[0]]&&j[i[0]].usd).map(([k,n])=>{const c=j[k].usd_24h_change||0;return '<span><b>'+n+'</b>$'+f(j[k].usd)+'<i class=\"'+(c<0?'dn':'up')+'\">'+(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%</i></span>'}).join('');if(h){r.innerHTML=h;t.hidden=false}}catch(_){}}go();setInterval(go,60000)})()";
-const ticker = (s) => LAYOUT[s.id] === "cd" ? `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small>Prices via CoinGecko</small></div><script>${TICKER_JS}</script>` : "";
+const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const C=[['BTC','bitcoin'],['ETH','ethereum'],['XRP','ripple'],['BNB','binancecoin'],['SOL','solana'],['DOGE','dogecoin'],['ADA','cardano'],['AVAX','avalanche-2'],['LINK','chainlink'],['SUI','sui'],['XLM','stellar'],['HBAR','hedera-hashgraph'],['BCH','bitcoin-cash'],['LTC','litecoin'],['DOT','polkadot'],['SHIB','shiba-inu'],['UNI','uniswap'],['PEPE','pepe'],['AAVE','aave'],['NEAR','near'],['APT','aptos'],['ETC','ethereum-classic'],['POL','polygon-ecosystem-token'],['ATOM','cosmos'],['ARB','arbitrum'],['OP','optimism'],['FIL','filecoin']];const S={},E={};let built=false;const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n>=.01?n.toFixed(4):n.toPrecision(3);function build(){const cell=s=>'<span data-s=\"'+s+'\"><b>'+s+'</b><em>$—</em><i>—</i></span>';const h=C.map(c=>cell(c[0])).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(C.length*3.2)+'s';r.querySelectorAll('span[data-s]').forEach(e=>(E[e.dataset.s]=E[e.dataset.s]||[]).push(e));built=true;t.hidden=false}function paint(s){const d=S[s];if(!d||!E[s])return;const c=d.o?(d.p-d.o)/d.o*100:d.c||0;const dir=d.last==null?0:d.p>d.last?1:d.p<d.last?-1:0;E[s].forEach(e=>{e.querySelector('em').textContent='$'+f(d.p);const i=e.querySelector('i');i.className=c<0?'dn':'up';i.textContent=(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%';if(dir){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(dir>0?'fu':'fd')}});d.last=d.p}async function seed(){try{const j=await(await fetch('https://api.coingecko.com/api/v3/simple/price?ids='+C.map(c=>c[1]).join(',')+'&vs_currencies=usd&include_24hr_change=true')).json();C.forEach(([s,k])=>{const v=j[k];if(!v||!v.usd)return;const d=S[s]||(S[s]={});if(d.ws&&Date.now()-d.ws<120000)return;d.p=v.usd;d.c=v.usd_24h_change;d.o=0;paint(s)})}catch(_){}}const q={};let w,back=1000;function live(){try{w=new WebSocket('wss://ws-feed.exchange.coinbase.com')}catch(_){return}w.onopen=()=>{back=1000;w.send(JSON.stringify({type:'subscribe',product_ids:C.map(c=>c[0]+'-USD'),channels:['ticker']}))};w.onmessage=m=>{let x;try{x=JSON.parse(m.data)}catch(_){return}if(x.type!=='ticker'||!x.price)return;q[x.product_id.split('-')[0]]=x};w.onclose=()=>{setTimeout(live,back);back=Math.min(back*2,30000)}}setInterval(()=>{for(const s in q){const x=q[s];delete q[s];const d=S[s]||(S[s]={});d.p=+x.price;d.o=+x.open_24h;d.ws=Date.now();paint(s)}},600);build();seed();live();setInterval(seed,60000)})()";
+const ticker = (s) => LAYOUT[s.id] === "cd" ? `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small><s class="tk-live">Live</s> Coinbase · CoinGecko</small></div><script>${TICKER_JS}</script>` : "";
 
 // House ads: one truthful offer per site. UTM tags only on the brand's own domain, never on partner links.
 const PROMO = {
@@ -239,7 +239,7 @@ ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
 ${faqHtml}
-<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability before a human editor approves it. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
+<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 <div class="srcs"><b>Sources</b><ol>${src}</ol></div>
 <div class="author">${s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
@@ -347,6 +347,39 @@ async function distribute(req, env, id) {
     catch (e) { await logDist(env, id, ch, "error", e?.message || e); }
   }
   await logDist(env, id, "google-news", "ok", `Listed in ${base}/news-sitemap.xml (needs Publisher Center / Search Console verification once).`);
+}
+
+// ---------- QC score ----------
+// Starts at 100 and drops for each warning. Any failed gate (other than the human gate) blocks auto-publish outright.
+const AUTO_SCORE = 85;
+const isHuman = (g) => /human approval/i.test(g?.name || "");
+function qcScore(gates) {
+  let sc = 100;
+  for (const g of gates) {
+    if (isHuman(g) || !g.warn) continue;
+    if (/search demand/i.test(g.name || "")) sc -= 5;
+    else if (/image/i.test(g.name || "")) { sc -= 10; const rel = /relevance\s*(\d)\s*\/\s*5/i.exec(g.detail || ""); if (rel && +rel[1] <= 2) sc -= 25; }
+    else sc -= 10;
+  }
+  return Math.max(0, sc);
+}
+const autoOk = (gates) => gates.length > 1 && gates.every((g) => isHuman(g) || g.pass) && qcScore(gates) >= AUTO_SCORE;
+function markAuto(gates) {
+  const h = gates.find(isHuman), sc = qcScore(gates);
+  if (h) Object.assign(h, { pass: true, warn: false, detail: `Auto-published: QC score ${sc}/100, no gate failed` });
+}
+// Cron sweep: drafts already waiting that now clear the score bar go live.
+async function autoPublishHeld(env, ctx) {
+  const { results } = await env.DB.prepare("SELECT id,qc FROM posts WHERE status='pending_review' ORDER BY id LIMIT 50").all();
+  const req = new Request(WORKER_ORIGIN);
+  for (const r of results || []) {
+    let qc; try { qc = JSON.parse(r.qc || "{}"); } catch { continue; }
+    const gates = Array.isArray(qc.gates) ? qc.gates : [];
+    if (!autoOk(gates)) continue;
+    qc.score = qcScore(gates); markAuto(gates);
+    const u = await env.DB.prepare("UPDATE posts SET status='published', published_at=?, updated_at=?, qc=? WHERE id=? AND status='pending_review'").bind(now(), now(), JSON.stringify(qc), r.id).run();
+    if (u.meta.changes) { ctx.waitUntil(distribute(req, env, r.id)); ctx.waitUntil(queueBrief(env, r.id).catch(() => {})); }
+  }
 }
 
 // ---------- admin ----------
@@ -467,7 +500,7 @@ async function adminQueue(req, env) {
     return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · #${r.id} · ${esc(ago(r.published_at || r.created_at))}<span class="gates" title="QC gates">${g.map((x) => `<i class="${gateCls(x)}"></i>`).join("")}</span>${g.length ? `<span class="small">${g.filter((x) => x.pass).length}/${g.length}</span>` : ""}</div>
 <a class="t" href="/admin/p/${r.id}">${esc(r.title)}</a><p class="d">${esc(r.note || r.dek || "")}</p></div><div class="acts"><a class="b sec sm" href="/admin/p/${r.id}">Preview</a>${acts}</div></li>`;
   }).join("");
-  return adminShell(env, "/admin/queue", "Review queue", "Nothing publishes until you approve it. Every draft has passed the 3-source rule and QC gates.",
+  return adminShell(env, "/admin/queue", "Review queue", "Drafts with no failed gate and a QC score of 85+ publish themselves. Everything here scored lower and waits for you.",
     `<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : `<p class="empty"><b>Nothing here.</b>${status === "pending_review" ? "The hourly cycle adds drafts when at least three independent sources cover a story." : ""}</p>`}</section>`);
 }
 
@@ -650,7 +683,8 @@ async function adminRankings(req, env) {
   const p1 = all.filter((g) => Object.values(g.e).some((c) => c.pos != null && c.pos <= 10)).length;
   const aiN = ai.reduce((a, r) => a + r.n, 0), gwN = gw.reduce((a, r) => a + r.n, 0);
   const pageOf = (p) => Math.ceil(p / 10);
-  const cell = (g, e) => {
+  const cell = (g, e) => cell0(g, e).replace('<td class="rkc">', `<td class="rkc" data-k="${esc(`${g.site}|${g.query}|${e}`)}" data-p="${g.e[e]?.pos ?? (g.e[e] ? "x" : "")}">`);
+  const cell0 = (g, e) => {
     const c = g.e[e];
     if (!c) return `<td class="rkc"><span class="rk wait" title="Not checked yet. Checks rotate every 30 minutes.">Queued</span></td>`;
     const b = bestOf[`${g.site}|${g.query}|${e}`];
@@ -665,22 +699,36 @@ async function adminRankings(req, env) {
     const href = c.url || (c.post_id ? "" : "");
     return `${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}${href ? `<span class="mono small muted rku">${esc(href.replace(/^https?:\/\//, ""))}</span>` : ""}`;
   };
-  const tr = list.map((g) => `<tr><td><div class="rkq"><i class="dot" style="background:${esc(byId[g.site]?.accent || "#888")}"></i><div><b>${esc(g.query)}</b><span class="small muted">${esc(byId[g.site]?.name || g.site)}</span></div></div></td>${cell(g, "gnews")}${cell(g, "bingnews")}${cell(g, "bingweb")}<td class="rka">${article(g)}</td><td class="small muted nowrap">${g.at ? esc(ago(g.at)) : ""}</td></tr>`).join("");
+  const tr = list.map((g) => `<tr><td><div class="rkq"><i class="dot" style="background:${esc(byId[g.site]?.accent || "#888")}"></i><div><b>${esc(g.query)}</b><span class="small muted">${esc(byId[g.site]?.name || g.site)}</span></div></div></td>${cell(g, "gnews")}${cell(g, "bingnews")}${cell(g, "bingweb")}<td class="rka">${article(g)}</td><td class="small muted nowrap">${g.at ? `<time data-t="${esc(g.at)}">${esc(ago(g.at))}</time>` : ""}</td></tr>`).join("");
   const siteChips = [["", "All blogs"], ...sites.filter((s) => s.base_url).map((s) => [s.id, s.name])].map(([id, l]) => `<a class="chip" href="${esc(qs({ site: id }))}"${id === site ? ' aria-current="page"' : ""}>${id ? `<i class="dot" style="background:${esc(byId[id].accent)}"></i>` : ""}${esc(l)}</a>`).join("");
   const onlyChip = `<a class="chip" href="${esc(qs({ only: only ? "" : "1" }))}"${only ? ' aria-current="page"' : ""}>Ranking only</a>`;
   const pathRow = (r, extra = "") => `<li><i class="bar" style="background:${esc(byId[r.site]?.accent || "#888")}"></i><div><a class="p" href="${esc((byId[r.site] ? new URL(pubBase(byId[r.site])).origin : "") + r.path)}" target="_blank" rel="noopener">${esc(r.path)}</a><span class="small muted">${esc(byId[r.site]?.name || r.site)}${extra} · last ${esc(ago(r.last))}</span></div><b>${fmtN(r.n)}</b></li>`;
   const aiByEng = {}; for (const r of ai) aiByEng[AI_NAME(r.eng)] = (aiByEng[AI_NAME(r.eng)] || 0) + r.n;
   const aiTiles = Object.entries(aiByEng).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<span class="aiq"><b>${fmtN(v)}</b>${esc(n)}</span>`).join("");
   const gnN = ent.filter((r) => r.src === "gnews").reduce((a, r) => a + r.n, 0), seN = ent.filter((r) => r.src === "search").reduce((a, r) => a + r.n, 0);
+  const live = `<section class="stats">${stat("Keywords tracked", fmtN(all.length), `${Object.keys(ENGINES).length} engines each`)}${stat("On page 1 somewhere", fmtN(p1), "position 1 to 10")}${stat("Google News", fmtN(cnt("gnews")), `keywords ranking · ${fmtN(gnN)} visits, 28d`)}${stat("Bing News", fmtN(cnt("bingnews")), "keywords ranking")}${stat("Bing web", fmtN(cnt("bingweb")), `keywords on page 1 · ${fmtN(seN)} visits from Bing, Yahoo, DuckDuckGo, 28d`)}${stat("AI search", fmtN(aiN), "visits from AI answers, 28d")}</section>
+<section class="card"><div class="card-h"><h2>Keyword rankings by search engine</h2><span class="small muted">latest check · ▲▼ change since the previous check · hover a position for the ranking headline</span></div>
+${tr ? `<div class="tscroll"><table class="tbl rktbl"><thead><tr><th>Keyword · blog</th><th>Google News</th><th>Bing News</th><th>Bing web</th><th>Ranking article</th><th>Checked</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="empty"><b>${only ? "No keyword is ranking yet." : "No checks yet."}</b>${only ? "New sites usually need a few days of published articles before they appear." : "The first checks run within 30 minutes of a site going live."}</p>`}</section>`;
+  if (u.searchParams.get("partial") === "1") return live;
   return adminShell(env, "/admin/rankings", "Rankings", "Which keywords each blog ranks for, on which search engine, at what position and page, and which article is ranking. Checked automatically every 30 minutes in rotation.",
     `<div class="chips tchips">${siteChips}${onlyChip}</div>
-<section class="stats">${stat("Keywords tracked", fmtN(all.length), `${Object.keys(ENGINES).length} engines each`)}${stat("On page 1 somewhere", fmtN(p1), "position 1 to 10")}${stat("Google News", fmtN(cnt("gnews")), `keywords ranking · ${fmtN(gnN)} visits, 28d`)}${stat("Bing News", fmtN(cnt("bingnews")), "keywords ranking")}${stat("Bing web", fmtN(cnt("bingweb")), `keywords on page 1 · ${fmtN(seN)} visits from Bing, Yahoo, DuckDuckGo, 28d`)}${stat("AI search", fmtN(aiN), "visits from AI answers, 28d")}</section>
-<section class="card"><div class="card-h"><h2>Keyword rankings by search engine</h2><span class="small muted">latest check · ▲▼ change since the previous check · hover a position for the ranking headline</span></div>
-${tr ? `<div class="tscroll"><table class="tbl rktbl"><thead><tr><th>Keyword · blog</th><th>Google News</th><th>Bing News</th><th>Bing web</th><th>Ranking article</th><th>Checked</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="empty"><b>${only ? "No keyword is ranking yet." : "No checks yet."}</b>${only ? "New sites usually need a few days of published articles before they appear." : "The first checks run within 30 minutes of a site going live."}</p>`}</section>
+<div class="rkbar"><span class="live-dot"></span><b>Live</b><span class="small muted">refreshes every 20 seconds · updated <span id="rkup">just now</span> · next automatic check in <span id="rknext" class="mono">--:--</span></span><button type="button" class="btn sm" id="rkchk">Check now</button></div>
+<div id="rklive">${live}</div>
 <div class="split"><section class="card"><div class="card-h"><h2>AI search</h2><span class="small muted">ChatGPT, Perplexity, Copilot, Gemini, Claude and others · last 28 days</span></div><div class="card-b">${aiTiles ? `<div class="aiqs">${aiTiles}</div>` : ""}${ai.length ? `<ul class="rows rkl">${ai.map((r) => pathRow(r, ` · ${esc(AI_NAME(r.eng))}`)).join("")}</ul>` : '<p class="empty"><b>No visits from AI answers yet.</b>When ChatGPT, Perplexity, Copilot or Gemini cites one of our articles and a reader clicks it, the article and the AI engine show up here.</p>'}</div></section>
 <section class="card"><div class="card-h"><h2>Google Search</h2><span class="small muted">pages readers reached from google.com · last 28 days</span></div><div class="card-b">${gw.length ? `<ul class="rows rkl">${gw.map((r) => pathRow(r)).join("")}</ul>` : `<p class="empty"><b>No Google Search visits yet${gwN ? "" : ""}.</b>Pages appear here as soon as a reader arrives from a Google search.</p>`}</div></section></div>
-<p class="note info"><b>How this is measured.</b> Google News, Bing News and Bing web positions come from each engine's public US results feed, checked from Cloudflare (no personalisation). Google News lists up to 100 stories, Bing News its top stories, and Bing web its first page (positions 1 to 10), so "Not ranking" on Bing web means "not on page 1". Google does not publish web-search positions to anyone outside Search Console, so the Google Search panel shows real visits instead; add each domain to Google Search Console to get exact positions and search terms. AI engines don't publish which sources they cite, so the AI search panel counts real readers who clicked through from an AI answer.</p>`);
+<p class="note info"><b>How this is measured.</b> Google News, Bing News and Bing web positions come from each engine's public US results feed, checked from Cloudflare (no personalisation). Google News lists up to 100 stories, Bing News its top stories, and Bing web its first page (positions 1 to 10), so "Not ranking" on Bing web means "not on page 1". Google does not publish web-search positions to anyone outside Search Console, so the Google Search panel shows real visits instead; add each domain to Google Search Console to get exact positions and search terms. AI engines don't publish which sources they cite, so the AI search panel counts real readers who clicked through from an AI answer.</p><script>${RANK_JS}</script>`);
 }
+
+const RANK_JS = String.raw`(()=>{const L=document.getElementById('rklive');if(!L)return;let got=Date.now();
+const ago=t=>{const s=Math.max(0,(Date.now()-new Date(t))/1000);return s<60?Math.round(s)+'s ago':s<3600?Math.round(s/60)+'m ago':s<86400?Math.round(s/3600)+'h ago':Math.round(s/86400)+'d ago'};
+const $=i=>document.getElementById(i);
+const tick=()=>{L.querySelectorAll('time[data-t]').forEach(t=>t.textContent=ago(t.dataset.t));$('rkup').textContent=ago(got);const ms=1800000-Date.now()%1800000;$('rknext').textContent=Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')};
+const pos=()=>Object.fromEntries([...L.querySelectorAll('[data-k]')].map(e=>[e.dataset.k,e.dataset.p]));
+const num=v=>/^\d+$/.test(v)?+v:999;
+let busy=0;async function pull(){if(busy)return;busy=1;try{const u=new URL(location.href);u.searchParams.set('partial','1');const r=await fetch(u,{credentials:'same-origin',cache:'no-store'});if(r.ok){const old=pos();L.innerHTML=await r.text();got=Date.now();
+L.querySelectorAll('[data-k]').forEach(e=>{const o=old[e.dataset.k];if(o!==undefined&&o!==e.dataset.p)e.classList.add(num(e.dataset.p)<num(o)?'rkfu':'rkfd')});tick()}}catch{}busy=0}
+setInterval(tick,1000);setInterval(()=>{if(!document.hidden)pull()},20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
+const b=$('rkchk');b.onclick=async()=>{b.disabled=true;b.textContent='Checking…';try{const r=await fetch('/admin/rankings/check',{method:'POST',credentials:'same-origin'});const j=await r.json();b.textContent=j.ok?'Checked '+j.n+' keywords':'Try again in '+j.wait+'s'}catch{b.textContent='Check failed'}await pull();setTimeout(()=>{b.disabled=false;b.textContent='Check now'},5000)};tick()})()`;
 
 async function adminTraffic(req, env) {
   const u = new URL(req.url);
@@ -835,7 +883,7 @@ const rankUrl = (e, q) => {
     : `https://www.bing.com/search?q=${k}&format=rss&cc=US&setlang=en-US`;
 };
 
-async function rankCheck(env) {
+async function rankCheck(env, slot = Math.floor(Date.now() / 1800000)) {
   const at = now(), jobs = [], ctx = {};
   const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
   for (const s of await allSites(env)) {
@@ -847,8 +895,8 @@ async function rankCheck(env) {
     const qs = [...new Set([...parse(s.gnews, []).slice(0, 4), ...parse(s.keywords, [])].map((q) => String(q).trim()).filter(Boolean))].slice(0, 6);
     for (const q of qs) for (const e of Object.keys(ENGINES)) jobs.push([s.id, q, e]);
   }
-  if (!jobs.length) return;
-  const start = (Math.floor(Date.now() / 1800000) * RANK_PER_RUN) % jobs.length;
+  if (!jobs.length) return 0;
+  const start = (slot * RANK_PER_RUN) % jobs.length;
   const pick = jobs.length <= RANK_PER_RUN ? jobs : Array.from({ length: RANK_PER_RUN }, (_, i) => jobs[(start + i) % jobs.length]);
   for (const [sid, q, e] of pick) {
     const c = ctx[sid];
@@ -880,6 +928,7 @@ async function rankCheck(env) {
   }
   await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
   await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+  return pick.length;
 }
 
 // ---------- email ----------
@@ -1124,12 +1173,12 @@ async function handle(req, env, ctx) {
     }
     if (p === "/api/drafts" && m === "POST") {
       const b = await req.json();
-      // A clean pass (every gate passes with no warnings) publishes itself; anything with a warning waits for an editor.
+      // A draft with no failed gate and a QC score of AUTO_SCORE or more publishes itself; the rest wait for an editor.
       const gates = Array.isArray(b.qc?.gates) ? b.qc.gates : [];
-      const human = gates.find((x) => /human approval/i.test(x.name || ""));
-      const clean = b.status !== "rejected_qc" && gates.length > 1 && gates.every((x) => x === human || (x.pass && !x.warn));
-      const status = b.status === "rejected_qc" ? "rejected_qc" : clean ? "published" : "pending_review";
-      if (clean && human) Object.assign(human, { pass: true, warn: false, detail: "Auto-published: every QC gate passed cleanly" });
+      const auto = b.status !== "rejected_qc" && autoOk(gates);
+      const status = b.status === "rejected_qc" ? "rejected_qc" : auto ? "published" : "pending_review";
+      if (b.qc) b.qc.score = qcScore(gates);
+      if (auto) markAuto(gates);
       let slug = String(b.slug || "story").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
       if (await env.DB.prepare("SELECT 1 FROM posts WHERE site=? AND slug=?").bind(b.site, slug).first()) slug += "-" + Date.now().toString(36).slice(-4);
       const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,published_at,data,qc,image_id,topic_key,sources,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -1160,7 +1209,12 @@ async function handle(req, env, ctx) {
     const nf = () => html("Not found", 404);
     if (p === "/admin") return html(await adminHome(req, env));
     if (p === "/admin/traffic") return html(await adminTraffic(req, env));
-    if (p === "/admin/rankings") return html(await adminRankings(req, env));
+    if (p === "/admin/rankings") return html(await adminRankings(req, env), 200, { "cache-control": "no-store" });
+    if (p === "/admin/rankings/check" && m === "POST") {
+      const last = (await q1(env, "SELECT MAX(at) at FROM gn_ranks"))?.at, wait = last ? Math.ceil(60 - (Date.now() - new Date(last)) / 1000) : 0;
+      if (wait > 0) return json({ ok: false, wait }, 429);
+      return json({ ok: true, n: (await rankCheck(env, Math.floor(Date.now() / 60000))) || 0 });
+    }
     if (p === "/admin/traffic.json") return trafficJson(req, env);
     if (p === "/admin/queue") return html(await adminQueue(req, env));
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
@@ -1282,6 +1336,7 @@ export default {
   async scheduled(ev, env, ctx) {
     ctx.waitUntil(rankCheck(env));
     ctx.waitUntil(dispatchCycle(env).catch(() => {}));
+    ctx.waitUntil(autoPublishHeld(env, ctx).catch(() => {}));
     ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
   },
 };
