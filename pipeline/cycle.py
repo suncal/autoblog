@@ -276,7 +276,7 @@ Rules:
 - Section headings are specific, informative, sentence case.
 - Explain why it matters for {audience}.
 Return ONLY a JSON object, no markdown fence:
-{{"title": "headline under 100 chars, specific, no clickbait",
+{{"title": "full news headline, 50-95 chars: subject + verb + the key fact or number, no clickbait",
  "dek": "one-sentence summary, 20-35 words",
  "meta_description": "120-155 characters",
  "takeaways": ["3-4 bullets, each one sentence with a citation"],
@@ -403,7 +403,7 @@ HINTS = {"3": "Remove or correct every number listed; use only figures printed i
          "4": "Rewrite in your own words; do not reuse source phrasing.",
          "5": "Body must be 650-900 words: 5 sections x 3 paragraphs x 3-4 sentences, each sentence under 22 words.",
          "6": "Remove the flagged words and keep a neutral, cited tone.",
-         "8": "title under 100 chars, meta_description 120-155 characters, 4-6 sections."}
+         "8": "title 50-95 chars as a full news headline (subject, verb, key fact), meta_description 120-155 characters, 4-6 sections."}
 
 
 def qc(s, d, sources):
@@ -436,7 +436,7 @@ def qc(s, d, sources):
     md, title = d.get("meta_description") or "", d.get("title") or ""
     secs = d.get("sections") or []
     schema_prob = ([f"meta description {len(md)} chars (70-160)"] if not 70 <= len(md) <= 160 else []) + \
-                  ([f"title {len(title)} chars (max 110)"] if not 0 < len(title) <= 110 else []) + \
+                  ([f"title {len(title)} chars (need 45-110, a full news headline with subject, verb and the key fact)"] if not 45 <= len(title) <= 110 else []) + \
                   (["needs 4+ sections"] if len(secs) < 4 else []) + (["needs 3+ takeaways"] if len(d.get("takeaways") or []) < 3 else [])
     add("8 Schema and metadata", not schema_prob, "; ".join(schema_prob) or f"title {len(title)} chars, meta {len(md)} chars, {len(secs)} sections")
     return g
