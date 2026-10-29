@@ -525,7 +525,7 @@ async function adminSite(req, env, id) {
   const tot = srcs.reduce((a, r) => a + r.n, 0) || 1;
   const top = await qa(env, "SELECT path, COUNT(*) n, SUM(src='gnews') g FROM views WHERE site=? AND day>=? GROUP BY path ORDER BY n DESC LIMIT 8", s.id, dayISO(6));
   const posts = Object.fromEntries((await qa(env, "SELECT id,slug,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 200", s.id)).map((p) => [p.slug, p]));
-  const ranks = await qa(env, "SELECT query, position, title, post_id, at FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE site=? AND engine='gnews' GROUP BY query) ORDER BY position IS NULL, position", s.id);
+  const ranks = await qa(env, "SELECT query, position, title, post_id, at FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE site=? AND engine='gnews' AND url NOT LIKE 'error:%' GROUP BY query) ORDER BY position IS NULL, position", s.id);
   const hits = await qa(env, "SELECT at, path, src, country FROM views WHERE site=? ORDER BY id DESC LIMIT 12", s.id);
   const recent = await qa(env, "SELECT id,title,status,published_at,created_at FROM posts WHERE site=? ORDER BY created_at DESC LIMIT 6", s.id);
   const titleOf = (path) => { const slug = path.replace(/\/$/, "").split("/").pop(); return posts[slug]?.title || (slug ? path : "Homepage"); };
@@ -574,7 +574,7 @@ async function trafficJson(req, env) {
     top("utm_source || CASE WHEN utm_medium<>'' THEN ' / ' || utm_medium ELSE '' END"), top("utm_campaign"),
     top("site || '|' || path", "AND src<>'internal'"), top("site || '|' || path"),
     top("CASE WHEN city<>'' THEN city || ', ' || country ELSE country END", "", 12), top("device"), top("browser"), top("os"), top("site"),
-    qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE engine='gnews' GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
+    qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE engine='gnews' AND url NOT LIKE 'error:%' GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
   ]);
   const [pts, live, ctry] = await Promise.all([
     qa(env, `SELECT ROUND(lat,1) la, ROUND(lon,1) lo, MAX(city) city, MAX(country) country, COUNT(*) n FROM views WHERE ${W} AND lat IS NOT NULL GROUP BY la, lo ORDER BY n DESC LIMIT 500`, ...wb),
@@ -671,7 +671,7 @@ async function adminRankings(req, env) {
   for (const r of rows) {
     const g = (kw[key(r)] ||= { site: r.site, query: r.query, e: {}, at: "" });
     const c = (g.e[r.engine] ||= {});
-    if (r.rn === 1) { Object.assign(c, { pos: r.position, title: r.title, url: r.url, post_id: r.post_id, at: r.at }); if (r.at > g.at) g.at = r.at; }
+    if (r.rn === 1) { Object.assign(c, { pos: r.position, title: r.title, url: r.url, post_id: r.post_id, at: r.at, err: String(r.url || "").startsWith("error:") ? r.url.slice(6) : "" }); if (r.at > g.at) g.at = r.at; }
     else c.prev = r.position;
   }
   let list = Object.values(kw).filter((g) => !site || g.site === site);
@@ -686,8 +686,9 @@ async function adminRankings(req, env) {
   const cell = (g, e) => cell0(g, e).replace('<td class="rkc">', `<td class="rkc" data-k="${esc(`${g.site}|${g.query}|${e}`)}" data-p="${g.e[e]?.pos ?? (g.e[e] ? "x" : "")}">`);
   const cell0 = (g, e) => {
     const c = g.e[e];
-    if (!c) return `<td class="rkc"><span class="rk wait" title="Not checked yet. Checks rotate every 30 minutes.">Queued</span></td>`;
+    if (!c) return `<td class="rkc"><span class="rk wait" title="Not checked yet. New articles are checked first, then the oldest checks are refreshed every 30 minutes.">Queued</span></td>`;
     const b = bestOf[`${g.site}|${g.query}|${e}`];
+    if (c.err) return `<td class="rkc"><span class="rk err" title="The last check failed (${esc(c.err)}). It is retried in the next rotation.">Error</span><span class="tr dn">${esc(c.err)}</span></td>`;
     if (c.pos == null) return `<td class="rkc"><span class="rk none" title="Not in ${esc(ENGINES[e][1])}${b ? `. Best in 30 days: #${b}` : ""}">Not ranking</span>${c.prev != null ? '<span class="tr dn">dropped</span>' : ""}</td>`;
     const d = c.prev == null ? "" : c.prev - c.pos;
     const tr = c.prev == null && c.prev !== undefined ? '<span class="tr up">new</span>' : d > 0 ? `<span class="tr up">▲${d}</span>` : d < 0 ? `<span class="tr dn">▼${-d}</span>` : "";
@@ -884,26 +885,36 @@ const rankUrl = (e, q) => {
 };
 
 async function rankCheck(env, slot = Math.floor(Date.now() / 1800000)) {
-  const at = now(), jobs = [], ctx = {};
+  const at = now(), jobs = [], ctx = {}, postJobs = [];
   const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
   for (const s of await allSites(env)) {
     if (!s.enabled || !s.base_url) continue; // unmounted sites are noindex, nothing to rank
     const bu = new URL(pubBase(s));
-    const posts = await qa(env, "SELECT id,slug,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 120", s.id);
+    const posts = await qa(env, "SELECT id,slug,title,qc,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 120", s.id);
     ctx[s.id] = { s, host: bu.host.replace(/^www\./, ""), prefix: (bu.host.replace(/^www\./, "") + bu.pathname).replace(/\/$/, ""),
       byTitle: Object.fromEntries(posts.map((p) => [norm(p.title), p])), bySlug: Object.fromEntries(posts.map((p) => [p.slug, p])) };
+    // each article's own search keyword (gate 10 records it in qc), newest articles first
+    const seen = new Set();
+    for (const p of posts.slice(0, 40)) {
+      const k = (String(p.qc || "").match(/keyword \\?"([^"\\]+)\\?"/) || [])[1];
+      const q = (k && k !== "none" ? k : String(p.title).split(/\s+/).slice(0, 6).join(" ")).trim().toLowerCase();
+      if (q && !seen.has(q)) { seen.add(q); postJobs.push([p.published_at || "", s.id, q]); }
+    }
     const qs = [...new Set([...parse(s.gnews, []).slice(0, 4), ...parse(s.keywords, [])].map((q) => String(q).trim()).filter(Boolean))].slice(0, 6);
-    for (const q of qs) for (const e of Object.keys(ENGINES)) jobs.push([s.id, q, e]);
+    for (const q of qs) if (!seen.has(q.toLowerCase())) for (const e of Object.keys(ENGINES)) jobs.push([s.id, q, e]);
   }
+  postJobs.sort((a, b) => (b[0] > a[0] ? 1 : b[0] < a[0] ? -1 : 0));
+  jobs.unshift(...postJobs.flatMap(([, sid, q]) => Object.keys(ENGINES).map((e) => [sid, q, e])));
   if (!jobs.length) return 0;
-  const start = (slot * RANK_PER_RUN) % jobs.length;
-  const pick = jobs.length <= RANK_PER_RUN ? jobs : Array.from({ length: RANK_PER_RUN }, (_, i) => jobs[(start + i) % jobs.length]);
+  // never-checked jobs first (newest articles lead), then the least recently checked
+  const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, MAX(at) at FROM gn_ranks GROUP BY site, query, engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, r.at]));
+  const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, RANK_PER_RUN).map((x) => x[2]);
   for (const [sid, q, e] of pick) {
     const c = ctx[sid];
     let found = null;
     try {
       const r = await fetch(rankUrl(e, q), { headers: { "user-agent": "Mozilla/5.0 (compatible; AutoBlog rank check)", accept: "application/rss+xml,text/xml" } });
-      if (!r.ok) continue;
+      if (!r.ok) { found = { error: `HTTP ${r.status}` }; throw 0; }
       const items = [...(await r.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]).slice(0, 100);
       items.some((x, i) => {
         const raw = xtag(x, "title"), title = e === "gnews" ? raw.replace(/\s+-\s+[^-]+$/, "") : raw;
@@ -922,7 +933,12 @@ async function rankCheck(env, slot = Math.floor(Date.now() / 1800000)) {
         found = { position: i + 1, title: (post?.title || title).slice(0, 200), post_id: post?.id ?? null, url: url.slice(0, 300) };
         return true;
       });
-    } catch { continue; }
+    } catch (err) { if (!found?.error) found = { error: String(err?.message || err || "fetch failed").slice(0, 80) }; }
+    if (found?.error) {
+      await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
+        .bind(sid, at, q, `check failed: ${found.error}`, e, `error:${found.error}`).run();
+      continue;
+    }
     await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
       .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
   }

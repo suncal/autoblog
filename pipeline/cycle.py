@@ -179,7 +179,16 @@ def cluster(items, recent):
             continue
         wires = sum(bool(WIRES.search(i["publisher"] + " " + i["url"])) for i in c["items"])
         age_h = (NOW - max(i["date"] for i in c["items"])).total_seconds() / 3600
-        c["score"] = round(len(pubs) * 2 + len(c["items"]) * 0.5 + min(wires, 3) * 1.5 - age_h * 0.4, 2)  # fresher wins: a 5h-old story loses 2 points
+        # breaking first: the story qualifies the moment its 3rd publisher reports it, so a story that only just
+        # crossed that line is one we can be early on; anything that qualified hours ago, others already covered
+        first = sorted(min(i["date"] for i in c["items"] if i["publisher"] == p) for p in pubs)
+        since_h = (NOW - first[2]).total_seconds() / 3600
+        fresh = len({i["publisher"] for i in c["items"] if (NOW - i["date"]).total_seconds() < 3 * 3600})
+        breaking = 8 if since_h < 2 else 4 if since_h < 6 else 0
+        # coverage is capped so a day-old story with 19 outlets can't bury one that broke an hour ago
+        c["score"] = round(min(len(pubs), 8) * 2 + min(len(c["items"]), 12) * 0.5 + min(wires, 3) * 1.5 + min(fresh, 5)
+                           + breaking - age_h * 0.8 - since_h * 0.5, 2)
+        c["since_h"] = round(since_h, 1)
         c["pubs"] = pubs
         out.append(c)
     return sorted(out, key=lambda c: c["score"], reverse=True)
@@ -1097,7 +1106,7 @@ def run_site(s, args):
             print(f"  skip: source text too thin ({sum(x['full'] for x in sources)} readable)")
             continue
         dem = c["demand"]
-        print(f"  story: {sources[0]['title'][:90]} | {len(sources)} sources | score {c['score']}")
+        print(f"  story: {sources[0]['title'][:90]} | {len(sources)} sources | score {c['score']} | qualified {c['since_h']}h ago")
         print(f'  demand: +{dem["boost"]} keyword "{dem["keyword"]}" trend "{dem["trend"]}" ~{dem["traffic"]} | {len(dem["related"])} autocomplete')
         if args.dry:
             return "dry run: " + sources[0]["title"][:120]
