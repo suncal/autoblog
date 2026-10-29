@@ -147,6 +147,10 @@ def related(a, b):
     return inter >= 3 or (a and b and inter / len(a | b) >= 0.3)
 
 
+INDIAN_CUR = re.compile(r"\b(?:crores?|lakhs?|Rs\.?|INR)\b|₹")
+NON_US = re.compile(r"\.in/|\.co\.in|economictimes|timesofindia|indiatimes|hindustantimes|livemint|business-standard|moneycontrol|thehindu|ndtv|financialexpress", re.I)
+
+
 def cluster(items, recent):
     clusters = []
     for it in items:
@@ -168,6 +172,11 @@ def cluster(items, recent):
         if any(i["url"] in recent_urls for i in c["items"]):
             continue
         if any(rt and len(c["seed"] & rt) / max(1, len(c["seed"] | rt)) >= 0.35 or len(c["seed"] & rt) >= 4 for rt in recent_toks):
+            continue
+        # readers are US-first: skip stories about a foreign local market (crore/lakh/Rs, mostly Indian outlets)
+        heads = " ".join(i["title"] + " " + i["publisher"] for i in c["items"])
+        foreign = sum(bool(NON_US.search(i["title"] + " " + i["url"])) for i in c["items"])
+        if INDIAN_CUR.search(heads) or foreign * 2 > len(c["items"]):
             continue
         age_h = (NOW - max(i["date"] for i in c["items"])).total_seconds() / 3600
         c["score"] = round(len(pubs) * 2 + len(c["items"]) * 0.5 - age_h * 0.05, 2)
@@ -397,6 +406,7 @@ Rules:
 - Length is strict: exactly 5 sections, each with exactly 3 paragraphs, each paragraph 3-4 sentences (about 750 words total). Drafts under 600 words are rejected.
 - Section headings are specific, informative, sentence case.
 - Explain why it matters for {audience}.
+- Readers are mainly in the United States, then worldwide. State money in US dollars ($). Use another currency only when the story is about that country's own market, and then add the US-dollar figure only if a source states it. Never convert currencies yourself. Never use crore, lakh or Indian number formats.
 Return ONLY a JSON object, no markdown fence:
 {{"title": "full news headline, 50-95 chars: subject + verb + the key fact or number, no clickbait",
  "dek": "one-sentence summary, 20-35 words",
@@ -700,6 +710,7 @@ HINTS = {"3": "Remove or correct every number listed; use only figures printed i
          "4": "Rewrite in your own words; do not reuse source phrasing.",
          "5": "Body must be 650-900 words: 5 sections x 3 paragraphs x 3-4 sentences, each sentence under 22 words.",
          "6": "Remove the flagged words and keep a neutral, cited tone. Never repeat a phrase or reuse a sentence opening; each paragraph must add a new fact, name, number or consequence, not restate the last one.",
+         "C": "Readers are American: write money in US dollars as the sources state it. Drop crore/lakh/Rs/INR wording; keep a foreign currency only for a story about that country's own market.",
          "8": "title 50-95 chars as a full news headline (subject, verb, key fact), meta_description 120-155 characters, 4-6 sections."}
 
 
@@ -740,6 +751,12 @@ def qc(s, d, sources):
     schema_prob = ([f"meta description {len(md)} chars (70-160)"] if not 70 <= len(md) <= 160 else []) + \
                   ([f"title {len(title)} chars (need 45-110, a full news headline with subject, verb and the key fact)"] if not 45 <= len(title) <= 110 else []) + \
                   (["needs 4+ sections"] if len(secs) < 4 else []) + (["needs 3+ takeaways"] if len(d.get("takeaways") or []) < 3 else [])
+    txt = all_text(d)
+    indian = re.findall(r"\b(?:crores?|lakhs?|Rs\.?|INR)\b|₹", txt)
+    foreign = re.findall(r"[₹£€¥]|\b(?:GBP|EUR|JPY|CNY|AED)\b", txt)
+    cur_prob = ([f"Indian currency/number format: {', '.join(sorted(set(indian)))}"] if indian else []) + \
+               ([f"non-US currency {', '.join(sorted(set(foreign)))} with no US-dollar figure"] if foreign and "$" not in txt else [])
+    add("C Currency (US readers)", not cur_prob, "; ".join(cur_prob) or "money in US dollars")
     add("8 Schema and metadata", not schema_prob, "; ".join(schema_prob) or f"title {len(title)} chars, meta {len(md)} chars, {len(secs)} sections")
     return g
 
