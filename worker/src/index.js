@@ -56,8 +56,14 @@ function shell({ s, title, desc, canonical, body, head = "", noindex }) {
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>${CSS}</style>${head}</head>
-<body class="site" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
+<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
 }
+
+// Per-site homepage layout. "cd" = dark markets layout with a live price ticker.
+const LAYOUT = { cr: "cd" };
+// Live coin prices straight from CoinGecko's free API in the reader's browser; the strip stays hidden if the fetch fails.
+const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const ids=[['bitcoin','BTC'],['ethereum','ETH'],['ripple','XRP'],['solana','SOL'],['binancecoin','BNB'],['dogecoin','DOGE'],['cardano','ADA'],['tron','TRX']];const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n.toFixed(4);async function go(){try{const j=await(await fetch('https://api.coingecko.com/api/v3/simple/price?ids='+ids.map(i=>i[0]).join(',')+'&vs_currencies=usd&include_24hr_change=true')).json();const h=ids.filter(i=>j[i[0]]&&j[i[0]].usd).map(([k,n])=>{const c=j[k].usd_24h_change||0;return '<span><b>'+n+'</b>$'+f(j[k].usd)+'<i class=\"'+(c<0?'dn':'up')+'\">'+(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%</i></span>'}).join('');if(h){r.innerHTML=h;t.hidden=false}}catch(_){}}go();setInterval(go,60000)})()";
+const ticker = (s) => LAYOUT[s.id] === "cd" ? `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small>Prices via CoinGecko</small></div><script>${TICKER_JS}</script>` : "";
 
 // House ads: one truthful offer per site. UTM tags only on the brand's own domain, never on partner links.
 const PROMO = {
@@ -88,7 +94,7 @@ function sideAd(s, v) {
 }
 function header(s, base) {
   const day = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  return `<div class="ub"><div class="ub-in"><time>${day}</time><span><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/contribute?kind=ad">Advertise</a><a class="ub-s" href="#brief">Subscribe free</a></span></div></div><header class="sh"><div class="sh-in"><a class="logo" href="${esc(base)}/">${esc(s.name)}<span>News</span></a><nav aria-label="Sections"><a href="${esc(base)}/">Latest</a><a href="${esc(base)}/#top">Top stories</a><a href="${esc(base)}/feed.xml">RSS</a><a href="${esc(base)}/contribute">Write or advertise</a></nav><a class="btn sm" href="#brief">Get the Daily Brief</a></div></header>`;
+  return `<div class="ub"><div class="ub-in"><time>${day}</time><span><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/contribute?kind=ad">Advertise</a><a class="ub-s" href="#brief">Subscribe free</a></span></div></div><header class="sh"><div class="sh-in"><a class="logo" href="${esc(base)}/">${esc(s.name)}<span>News</span></a><nav aria-label="Sections"><a href="${esc(base)}/">Latest</a><a href="${esc(base)}/#top">Top stories</a><a href="${esc(base)}/feed.xml">RSS</a><a href="${esc(base)}/contribute">Write or advertise</a></nav><a class="btn sm" href="#brief">Get the Daily Brief</a></div></header>${ticker(s)}`;
 }
 // Topic desks per site. A story goes to the first desk whose pattern matches its title or tags; the last desk is the fallback.
 const DESKS = {
@@ -249,7 +255,8 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
   const more = rows.length > PER;
   const items = rows.slice(0, PER);
   const pageUrl = (n) => n > 1 ? `${base}/?page=${n}` : `${base}/`;
-  const front = page === 1 && !partial ? items.slice(0, 8) : [];
+  const cd = LAYOUT[s.id] === "cd";
+  const front = page === 1 && !partial ? items.slice(0, cd ? PER : 8) : [];
   const list = items.slice(front.length).map((r) => card(req, s, base, r, false)).join("");
   const tail = more ? `<a class="more" rel="next" href="${esc(pageUrl(page + 1))}">More stories</a>` : (page > 1 || items.length ? `<p class="end muted">You're all caught up.</p>` : "");
   if (partial) return list + tail;
@@ -260,7 +267,17 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
   const sec = rest.slice(0, 2), tops = rest.slice(2);
   const frontHtml = lead ? `<section class="front${front.length === 1 ? " n1" : front.length < 4 ? " nt" : ""}"><a class="hero" href="${esc(base)}/${esc(lead.slug)}">${img(lead, 1024, 576, true)}<span class="chip">${esc(s.section)}</span><h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}</a>${sec.length ? `<div class="stack">${sec.map((r) => `<a class="sec" href="${esc(base)}/${esc(r.slug)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div>` : ""}${tops.length ? `<aside class="tops" id="top"><h2 class="kick">Top stories</h2><ol>${tops.map((r) => `<li><a href="${esc(base)}/${esc(r.slug)}"><b>${esc(r.title)}</b>${when(r)}</a></li>`).join("")}</ol></aside>` : ""}</section>` : "";
   const intro = page === 1 ? `<span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>` : `<h1>${esc(s.name)} News <span class="muted">· page ${page}</span></h1>`;
-  const body = `${header(s, base)}<div class="home-w"><main class="idx home" id="main">${intro}${frontHtml}${front.length ? nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, front.map((r) => r.title)) : ""}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`)}</main><div class="home-ad">${sideAd(s, "tall")}</div></div>${footer(s, base)}<script>${FEED_JS}</script>`;
+  let cdBody = "";
+  if (cd) {
+    const lnk = (r) => `${esc(base)}/${esc(r.slug)}`;
+    const latest = rest.slice(0, 5), below = rest.slice(5);
+    const groups = (DESKS[s.id] || []).map(([n]) => [n, below.filter((r) => deskFor(s, r, {}) === n)]).filter(([, l]) => l.length);
+    const hero = lead ? `<section class="cd-hero"><aside class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time><b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</aside><a class="cd-lead" href="${lnk(lead)}">${img(lead, 1024, 576, true)}<span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span><h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}</a><aside class="cd-side">${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}${sideAd(s, "mini")}</aside></section>` : "";
+    const rowsHtml = groups.map(([n, l]) => `<section class="cd-row"><h2 class="kick">${esc(n)}</h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
+    const h1 = `<h1 class="cd-h1">${esc(s.name)} News${page > 1 ? ` <span class="muted">· page ${page}</span>` : ""}</h1>`;
+    cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${rowsHtml}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
+  }
+  const body = cd ? cdBody : `${header(s, base)}<div class="home-w"><main class="idx home" id="main">${intro}${frontHtml}${front.length ? nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, front.map((r) => r.title)) : ""}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`)}</main><div class="home-ad">${sideAd(s, "tall")}</div></div>${footer(s, base)}<script>${FEED_JS}</script>`;
   return shell({ s, title: `${s.name} News: ${s.beat}${page > 1 ? ` (page ${page})` : ""}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: pageUrl(page), body, noindex: !indexable(s),
     head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">${page > 1 ? `<link rel="prev" href="${esc(pageUrl(page - 1))}">` : ""}${more ? `<link rel="next" href="${esc(pageUrl(page + 1))}">` : ""}` });
 }

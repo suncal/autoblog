@@ -3,7 +3,11 @@ main = "src/index.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
 # Public newsroom for BrightPeak; LeapsDesk reaches this Worker through a service binding at leapsdesk.com/news.
-routes = [{ pattern = "news.brightpeakads.com", custom_domain = true }]
+routes = [
+  { pattern = "news.brightpeakads.com", custom_domain = true },
+  { pattern = "caratbase.com/news*", zone_name = "caratbase.com" },
+  { pattern = "cryptoborne.com", custom_domain = true },
+]
 
 [ai]
 binding = "AI"
