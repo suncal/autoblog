@@ -1038,8 +1038,9 @@ async function sendCampaign(env, c) {
       sent++;
     } catch (e) { err = String(e?.message || e).slice(0, 200); }
   }
-  if (!sent) { await env.DB.prepare("UPDATE campaigns SET status='held' WHERE id=?").bind(c.id).run(); return `Send failed: ${err}`; }
-  await env.DB.prepare("UPDATE campaigns SET status='sent', sent_at=?, sent_count=? WHERE id=?").bind(now(), sent, c.id).run();
+  // Keep the provider's error on the campaign so a send that keeps failing shows up in /admin/emails instead of retrying silently.
+  if (!sent) { await env.DB.prepare("UPDATE campaigns SET status='held', last_error=? WHERE id=?").bind(err, c.id).run(); return `Send failed: ${err}`; }
+  await env.DB.prepare("UPDATE campaigns SET status='sent', sent_at=?, sent_count=?, last_error=? WHERE id=?").bind(now(), sent, err, c.id).run();
   return err ? `Sent to ${sent}; some failed: ${err}` : "";
 }
 
@@ -1090,7 +1091,7 @@ async function adminEmail(req, env, id, msg = "") {
   const ready = senderReady(env, s);
   const acts = c.status === "held" ? `<div class="acts"><form class="il" method="post" action="/admin/emails/${c.id}/discard"><button class="b sec">Discard</button></form><form class="il" method="post" action="/admin/emails/${c.id}/send"><button class="b pri"${ready ? "" : " disabled"} title="${ready ? "" : "Connect a provider to send"}">Send to ${fmtN(recips)}</button></form></div>` : "";
   return adminShell(env, "/admin/emails", c.subject, `${esc(s.name)} · ${c.kind === "welcome" ? `welcome email to ${esc(c.to_email)}` : "daily brief"} · ${esc(c.status)}${c.sent_at ? ` ${esc(fmtET(c.sent_at))} to ${fmtN(c.sent_count)}` : ""}`,
-    `${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}${ready || c.status !== "held" ? "" : '<p class="note info">This site cannot send yet: it needs a from_email on a sending-enabled mailflare domain and a postal_address.</p>'}
+    `${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}${!msg && c.last_error ? `<p class="note bad">Last send attempt failed: ${esc(c.last_error)}</p>` : ""}${ready || c.status !== "held" ? "" : '<p class="note info">This site cannot send yet: it needs a from_email on a sending-enabled mailflare domain and a postal_address.</p>'}
 <section class="card"><div class="card-h"><h2>Preview</h2><span class="small muted">${posts.length} ${posts.length === 1 ? "story" : "stories"}</span></div><iframe class="mailpv" title="Email preview" sandbox="" srcdoc="${esc(emailHtml(s, c.kind, posts))}"></iframe></section>`, "", acts);
 }
 
