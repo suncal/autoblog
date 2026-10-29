@@ -38,3 +38,5 @@ INSERT OR IGNORE INTO sites (id,name,domain,accent,accent_d,ppd,range_hours,feed
  'Diamond Market','diamond prices and the lab-grown market','Free price alert','https://caratbase.com/',
  'Shopping for a stone?','Set a free CaratBase price alert and we email you when prices for your spec move.');
 CREATE TABLE IF NOT EXISTS distribution (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, at TEXT, channel TEXT, status TEXT, detail TEXT);
+
+CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT);

@@ -59,12 +59,23 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ?
 }
 
 function header(s, base) {
-  return `<header class="sh"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><nav><a href="${esc(base)}/">News</a><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a></nav><a class="btn sm" href="#brief">Daily Brief</a></header>`;
+  return `<header class="sh"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><nav><a href="${esc(base)}/">News</a><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/contribute">Write or advertise</a></nav><a class="btn sm" href="#brief">Daily Brief</a></header>`;
+}
+function contributePage(s, base, kind, msg = "") {
+  const ad = kind === "ad";
+  const opt = (v, l) => `<label class="ct-opt"><input type="radio" name="kind" value="${v}"${(v === "ad") === ad ? " checked" : ""}> ${l}</label>`;
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Work with ${esc(s.name)}</span><h1>Submit an article or advertise</h1><p class="dek">Pitch a story for our ${esc(s.beat || "news")} desk, or ask about placing your product in front of our readers. An editor reads every message and replies by email.</p>${msg ? `<p class="fail">${esc(msg)}</p>` : ""}
+<form class="ct-f" method="post" action="${esc(base)}/contribute"><fieldset><legend>I want to</legend>${opt("article", "Submit an article or story tip")}${opt("ad", "Advertise a product or service")}</fieldset>
+<label>Your name<input name="name" required maxlength="120" autocomplete="name"></label><label>Email<input type="email" name="email" required maxlength="200" autocomplete="email"></label>
+<label>Company <span class="muted">(optional)</span><input name="company" maxlength="160" autocomplete="organization"></label><label>Website or link to your draft <span class="muted">(optional)</span><input type="url" name="link" maxlength="400" placeholder="https://"></label>
+<label>Message<textarea name="message" required maxlength="5000" rows="7" placeholder="For articles: the angle, your sources and why it matters now. For ads: the product, who it's for and your timing."></textarea></label>
+<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><button class="btn">Send to the editors</button>
+<p class="nl-fine">Guest articles go through the same sourcing and fact checks as our own stories. Sponsored placements are always labeled as ads. We use your details only to reply.</p></form></main>${footer(s, base)}`;
 }
 function footer(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`;
   const aff = s.id === "cb" ? " Partner links are labeled and never shape coverage." : "";
-  return `<footer class="sf"><div class="sf-in"><div class="sf-brand"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><p>The day's ${esc(s.beat || "news")}, sourced from at least three independent publishers and checked by an editor before it runs.</p></div><nav class="sf-col" aria-label="Read"><b>Read</b><a href="${esc(base)}/">Latest news</a><a href="#brief">The Daily Brief</a><a href="${esc(base)}/feed.xml">RSS feed</a></nav><nav class="sf-col" aria-label="Company"><b>${esc(s.name)}</b><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="mailto:${esc(mail)}">Corrections</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by people.${aff}</p></div></div><div class="sf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
+  return `<footer class="sf"><div class="sf-in"><div class="sf-brand"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><p>The day's ${esc(s.beat || "news")}, sourced from at least three independent publishers and checked by an editor before it runs.</p></div><nav class="sf-col" aria-label="Read"><b>Read</b><a href="${esc(base)}/">Latest news</a><a href="#brief">The Daily Brief</a><a href="${esc(base)}/feed.xml">RSS feed</a></nav><nav class="sf-col" aria-label="Company"><b>${esc(s.name)}</b><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/contribute">Submit an article</a><a href="${esc(base)}/contribute?kind=ad">Advertise with us</a><a href="mailto:${esc(mail)}">Corrections</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by people.${aff}</p></div></div><div class="sf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 const nlForm = (s, id, h, p) => `<aside class="nl"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p></div><form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">Subscribe</button></form><p class="nl-fine">Free. Unsubscribe in one click. We never share your address.</p></aside>`;
 
@@ -148,13 +159,12 @@ function renderArticle(req, s, post, related, opts = {}) {
 <nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › <span>${esc(s.section)}</span></nav>
 <span class="chip">${esc(s.section)}</span><h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
 <div class="by">${by}</div>${shareBar(url, post.title)}
-<p class="disc">Drafted with AI from the sources listed below and reviewed by a human editor before publication. Not financial or professional advice.</p>
 ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">Image: ${esc(s.name)} / AI-generated illustration</span></figcaption></figure>` : ""}
 <div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
 ${faqHtml}
-<div class="method"><b>How we report this</b><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability before a human editor approves it.</p></div>
+<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability before a human editor approves it. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 <div class="srcs"><b>Sources</b><ol>${src}</ol></div>
 <div class="author"><b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p></div>
@@ -274,7 +284,7 @@ async function adminHome(req, env) {
   const runs = (await env.DB.prepare("SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 12").all()).results;
   const runList = runs.map((r) => `<tr><td class="small">${esc(fmtET(r.at))}</td><td><span class="pill">${esc(r.site)}</span></td><td class="small">${esc(r.summary)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No cycles yet.</td></tr>`;
   return adminShell("AutoBlog queue", `<main class="adm"><h1>AutoBlog</h1><p class="muted">Every draft waits here for a human. Nothing publishes without Approve.</p>
-<nav class="top">${tabs}<a href="/admin/sites">Site settings</a><a href="/admin/subscribers">Subscribers</a></nav>
+<nav class="top">${tabs}<a href="/admin/sites">Site settings</a><a href="/admin/subscribers">Subscribers</a><a href="/admin/inquiries">Submissions</a></nav>
 <div class="tw"><table><thead><tr><th>Site</th><th>Story</th><th>QC</th><th>Time</th><th></th></tr></thead><tbody>${list}</tbody></table></div>
 <h3 style="margin-top:32px">Recent cycles</h3><div class="tw"><table><tbody>${runList}</tbody></table></div></main>`);
 }
@@ -399,6 +409,11 @@ async function handle(req, env, ctx) {
     if (p === "/admin") return html(await adminHome(req, env));
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
     if (p === "/admin/subscribers") return html(await adminSubscribers(env));
+    if (p === "/admin/inquiries") {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
+      const rows = (await env.DB.prepare("SELECT * FROM inquiries ORDER BY id DESC LIMIT 200").all()).results;
+      return html(adminShell("Submissions", `<main class="adm"><h1>Article and ad submissions</h1><nav class="top"><a href="/admin">← Queue</a></nav><table><tbody>${rows.map((r) => `<tr><td>${esc(r.site)}</td><td><span class="pill">${r.kind === "ad" ? "Ad" : "Article"}</span></td><td><b>${esc(r.name)}</b><br><a href="mailto:${esc(r.email)}">${esc(r.email)}</a>${r.company ? `<br>${esc(r.company)}` : ""}${r.link ? `<br><a href="${esc(r.link)}" rel="nofollow noopener" target="_blank">${esc(r.link)}</a>` : ""}</td><td class="small" style="white-space:pre-wrap">${esc(r.message)}</td><td class="small">${esc(fmtET(r.created_at))}</td></tr>`).join("") || '<tr><td class="muted">None yet.</td></tr>'}</tbody></table></main>`));
+    }
     let mm = p.match(/^\/admin\/sites\/([a-z0-9]+)$/);
     if (mm && m === "POST") {
       const f = await req.formData();
@@ -463,6 +478,18 @@ async function handle(req, env, ctx) {
       return html(await renderIndex(req, env, s, page), 200, robots);
     }
     if (rest === "feed.xml") return renderFeed(req, env, s);
+    if (rest === "contribute") {
+      const base = siteBase(req, s);
+      if (m !== "POST") return html(shell({ s, title: `Write for or advertise with ${s.name}`, body: contributePage(s, base, url.searchParams.get("kind")) }), 200, robots);
+      const f = await req.formData();
+      const g = (k, n) => String(f.get(k) || "").trim().slice(0, n);
+      const kind = g("kind", 10) === "ad" ? "ad" : "article", email = g("email", 200).toLowerCase(), name = g("name", 120), msg = g("message", 5000);
+      if (g("website", 10)) return html(shell({ s, title: "Thanks", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Thanks, we got it.</h1></main>${footer(s, base)}` }));
+      if (!name || !msg || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check the form", noindex: true, body: contributePage(s, base, kind, "Please add your name, a valid email and a message.") }), 400);
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
+      await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, g("company", 160), g("link", 400), msg, now()).run();
+      return html(shell({ s, title: "Thanks, the editors have it", noindex: true, body: `${header(s, base)}<main class="idx"><span class="eyebrow">Received</span><h1>Thanks, ${esc(name.split(" ")[0])}. The editors have it.</h1><p class="dek">We read every ${kind === "ad" ? "advertising request" : "pitch"} and reply to ${esc(email)} if it's a fit.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
+    }
     if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
     const post = await env.DB.prepare("SELECT * FROM posts WHERE site=? AND slug=? AND status='published'").bind(s.id, rest).first();
     if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
