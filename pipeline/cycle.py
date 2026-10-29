@@ -246,7 +246,9 @@ def demand(c, geo="US"):
         sug = [x for x in suggest(q) if len(toks(x) & c["tokens"]) >= min(2, len(toks(x)))]
         rel += [x for x in sug if x not in rel]
         if sug and not kw:
-            kw = q
+            # a real search phrase reads better in a headline than a raw seed bigram ("holds rates")
+            nat = [x for x in sug if 2 <= len(toks(x)) <= 4 and toks(x) <= c["tokens"]]
+            kw = min(nat, key=len) if nat else q
     if hit:
         kw = hit["term"]
     boost = (min(8, round(math.log10(max(10, hit["traffic"])) * 2, 1)) if hit else 0) + min(4, len(rel) * 0.4)
@@ -264,34 +266,46 @@ def rank_by_demand(cl, geo="US", n=8):
 
 
 def keyword_lead(d, dem):
-    """Make the headline and meta description lead with the phrase people search, without changing the facts."""
+    """Make the headline and meta description carry the phrase people search, without changing the facts.
+    Tries the model up to 3 times; if it still misses, switches to a related real search phrase the headline
+    already contains, and as a last resort leads the headline with the keyword."""
     kw = (dem or {}).get("keyword", "")
     if not kw:
         return d
+    has = lambda t, k=None: toks(k or kw) <= toks(t)
     title, md = d.get("title", ""), d.get("meta_description", "")
-    has = lambda t: toks(kw) <= toks(t)
-    if has(title[:70]) and has(md):
-        return d
     facts = f"{d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"
-    msg = (f'Search keyword: "{kw}". People also search: {", ".join(dem.get("related") or [])}.\n'
-           f"Headline: {title}\nMeta description: {md}\nFacts: {facts}\n\n"
-           "Rewrite the headline (55-90 characters) so the search keyword's words appear naturally in the first 60 characters, as a real news headline: "
-           "subject + verb + key fact, sentence case, no clickbait, no question marks. Rewrite the meta description (120-155 characters) so it includes the keyword "
-           'and says what happened. Use only facts given. Return ONLY JSON: {"title": "...", "meta_description": "..."}')
-    try:
-        r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 200, "temperature": 0.3}, timeout=60)
-        j = extract_json(r["text"])
-    except Exception as e:
-        print(f"  keyword headline failed: {type(e).__name__}")
-        return d
     ok_facts = lambda t: numbers(t) <= numbers(title + " " + md + " " + facts)
-    t2, m2 = str(j.get("title") or "").strip().strip('"'), fit_meta(str(j.get("meta_description") or ""))
-    if not has(title[:70]) and has(t2[:70]) and 45 <= len(t2) <= 110 and ok_facts(t2):
-        d["title"] = t2
-    if not has(md) and has(m2) and 70 <= len(m2) <= 160 and ok_facts(m2):
-        d["meta_description"] = m2
+    words = ", ".join(sorted(toks(kw)))
+    for n in range(3):
+        if has(d["title"][:70]) and has(d.get("meta_description", "")):
+            break
+        msg = (f'Search keyword: "{kw}". People also search: {", ".join(dem.get("related") or [])}.\n'
+               f"Headline: {d['title']}\nMeta description: {d.get('meta_description', '')}\nFacts: {facts}\n\n"
+               f"Rewrite the headline (55-90 characters). It MUST contain each of these words within its first 60 characters: {words}. "
+               "Write it as a real news headline: subject + verb + key fact, sentence case, no clickbait, no question marks, no colon before the keyword. "
+               "Rewrite the meta description (120-155 characters) so it includes the keyword and says what happened. Use only facts given. "
+               'Return ONLY JSON: {"title": "...", "meta_description": "..."}')
+        try:
+            r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 200, "temperature": 0.3 + 0.2 * n}, timeout=60)
+            j = extract_json(r["text"])
+        except Exception as e:
+            print(f"  keyword headline try {n + 1} failed: {type(e).__name__}")
+            continue
+        t2, m2 = recase(str(j.get("title") or "").strip().strip('"')), fit_meta(str(j.get("meta_description") or ""))
+        if not has(d["title"][:70]) and has(t2[:70]) and 45 <= len(t2) <= 110 and ok_facts(t2):
+            d["title"] = t2
+        if not has(d.get("meta_description", "")) and has(m2) and 70 <= len(m2) <= 160 and ok_facts(m2):
+            d["meta_description"] = m2
+    if not has(d["title"][:70]):
+        alt = [x for x in dem.get("related") or [] if 2 <= len(toks(x)) <= 5 and has(d["title"][:70], x)]
+        if alt:
+            kw = dem["keyword"] = max(alt, key=lambda x: len(toks(x)))
+            print(f'  keyword switched to related search "{kw}" already in the headline')
+        elif len(toks(kw)) <= 3 and len(kw) + 2 + len(d["title"]) <= 110:
+            d["title"] = recase(kw[:1].upper() + kw[1:] + ": " + d["title"][:1].lower() + d["title"][1:])
     d["focus_keyword"] = kw
-    print(f'  keyword "{kw}": title {"yes" if has(d["title"][:70]) else "no"}, meta {"yes" if has(d["meta_description"]) else "no"}')
+    print(f'  keyword "{kw}": title {"yes" if has(d["title"][:70]) else "no"}, meta {"yes" if has(d.get("meta_description", "")) else "no"}')
     return d
 
 
@@ -662,9 +676,10 @@ def fix_headline(d):
             return d
         want = "a full headline of 55-90 characters: subject + verb + the key fact or number" if n < 45 else "a shorter headline of 60-95 characters that keeps the subject, verb and key fact"
         try:
-            r = api("/api/ai/chat", {"messages": [{"role": "user", "content": f"Rewrite this news headline as {want}, sentence case, no clickbait, only facts from the summary. Return only the headline.\nHeadline: {d.get('title', '')}\nSummary: {d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"}], "max_tokens": 60, "temperature": 0.3}, timeout=60)
+            r = api("/api/ai/chat", {"messages": [{"role": "user", "content": f"Rewrite this news headline as {want}, sentence case, no clickbait, only facts from the summary." + (f" Keep the words '{d['focus_keyword']}' in the first 60 characters." if d.get("focus_keyword") else "") + f" Return only the headline.\nHeadline: {d.get('title', '')}\nSummary: {d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"}], "max_tokens": 60, "temperature": 0.3}, timeout=60)
             t = re.sub(r"\s*\[\d+\]", "", r["text"]).strip().strip('"').strip()
-            if 45 <= len(t) <= 110:
+            kw = d.get("focus_keyword", "")
+            if 45 <= len(t) <= 110 and (not kw or toks(kw) <= toks(t[:70]) or not toks(kw) <= toks(d.get("title", "")[:70])):
                 d["title"] = recase(t)
         except Exception as e:
             print(f"  headline fix failed: {e}")
@@ -889,7 +904,7 @@ def check_image(d, b64):
     hard = [k for k in ("people", "cartoon", "distorted") if v.get(k) is True]
     soft = ["text"] if v.get("text") is True else []
     rel = int(v.get("relevance") or 0)
-    if rel < 2:
+    if rel < 3:
         soft.append(f"off-topic ({rel}/5)")
     if int(v.get("appeal") or 0) and int(v.get("appeal") or 0) < 3:
         soft.append(f"dull ({v.get('appeal')}/5)")
@@ -1002,8 +1017,9 @@ def person_photo(d):
     return raw, credit
 
 
-def make_image(s, d, tries=3):
-    """Generate, inspect with a vision model, and retry with a new scene until a clean photo passes.
+def make_image(s, d, tries=6, want_rel=4):
+    """Generate, inspect with a vision model, and retry with a new scene until a clean photo that clearly fits the story
+    (relevance >= want_rel) passes; an off-topic try steers the next scene toward the story's own subject.
     Returns (id, bytes, tries, problems, verdict, status) where status is pass, warn (best usable try) or fail."""
     avoid, best = "", None
     for n in range(1, tries + 1):
@@ -1017,12 +1033,18 @@ def make_image(s, d, tries=3):
         hard, soft, v = check_image(d, r["image"])
         why = hard + soft
         print(f"  image try {n}: {'pass' if not why else 'reject ' + ', '.join(why)} | {v.get('describe', '')[:90]}")
-        rank = (not hard, not soft, int(v.get("appeal") or 0) + int(v.get("relevance") or 0))
+        rel = int(v.get("relevance") or 0)
+        rank = (not hard, not soft, rel >= want_rel, rel * 2 + int(v.get("appeal") or 0))
         if best is None or rank > best[0]:
             best = (rank, r["image"], why, v, prompt, "fail" if hard else "warn" if soft else "pass")
-        if not why:
+        if not why and rel >= want_rel:
             break
-        avoid = f"A previous attempt was rejected for: {', '.join(why)}. Choose a different subject."
+        if hard or rel < want_rel:
+            avoid = (f"A previous image showed: {v.get('describe', 'an unrelated scene')}. It scored {rel}/5 for fitting this story"
+                     + (f" and was rejected for: {', '.join(why)}" if why else "") + ". Choose a different subject that a reader would connect "
+                     "to THIS story at a glance (the specific company, institution, place, product or event in the headline), not a generic symbol of the industry.")
+        else:
+            avoid = f"A previous attempt was rejected for: {', '.join(why)}. Keep the same idea but fix that."
     if not best:
         raise RuntimeError(f"image generation failed {tries} times")
     _, b64, why, v, prompt, status = best
