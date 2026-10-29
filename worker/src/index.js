@@ -488,7 +488,7 @@ const FIELD_GROUPS = [
 ];
 async function adminSites(env, msg = "") {
   const sites = await allSites(env);
-  const forms = sites.map((s, i) => `<details class="card site-card"${i === 0 && !msg ? "" : ""}><summary><span class="swatch" style="background:${esc(s.accent)}"></span><b>${esc(s.name)}</b><span class="mono small muted">${esc(s.id)}</span><span class="tag ${s.enabled ? "ok" : "bad"}">${s.enabled ? "Enabled" : "Off"}</span><span class="small muted">${esc(s.base_url || "not mounted")}</span><span class="chev">›</span></summary>
+  const forms = sites.map((s, i) => `<details class="card site-card"${i === 0 && !msg ? "" : ""}><summary><span class="swatch" style="background:${esc(s.accent)}"></span><span class="sc-n"><b>${esc(s.name)}</b><span class="mono small muted">${esc(s.id)}</span></span><span class="tag ${s.enabled ? "ok" : "bad"}">${s.enabled ? "Enabled" : "Off"}</span><a class="sc-u small" href="${esc(pubBase(s))}/" target="_blank" rel="noopener">${esc(pubBase(s).replace(/^https?:\/\//, ""))}</a>${s.base_url ? "" : '<span class="tag warn">Preview, not on its domain</span>'}<span class="chev">›</span></summary>
 <form method="post" action="/admin/sites/${esc(s.id)}" class="card-b">${FIELD_GROUPS.map(([leg, fs]) => `<fieldset class="fs"><legend>${leg}</legend><div class="grid">${fs.map(([f, l, c = ""]) => `<label class="${c.replace("ta", "").trim()}">${l}${c.includes("ta") ? `<textarea name="${f}" rows="3" spellcheck="false">${esc(s[f])}</textarea>` : `<input name="${f}" value="${esc(s[f])}"${f.startsWith("accent") ? ' class="colr"' : ""}>`}</label>`).join("")}</div></fieldset>`).join("")}
 <p class="help">Approval before publishing is locked on for every site.</p><div class="save"><button class="b pri">Save ${esc(s.name)}</button></div></form></details>`).join("");
   return adminShell(env, "/admin/sites", "Site settings", "Every attribute of every newsroom. Leave base_url empty until the site is mounted on its real domain.",
@@ -603,7 +603,7 @@ function emailHtml(s, kind, posts, unsub = "#") {
     const url = `${base}/${p.slug}`;
     const tk = (d.takeaways || []).slice(0, 3);
     return `<tr><td style="padding:${lead ? "0 0 28px" : "22px 0"};${lead ? "" : "border-top:1px solid #e6e6e6"}">
-${lead && imgSrc(p) ? `<a href="${esc(url)}"><img src="${imgSrc(p)}" width="560" alt="" style="display:block;width:100%;max-width:560px;height:auto;border-radius:8px;margin:0 0 16px"></a>` : ""}
+${lead && imgSrc(p) ? `<a href="${esc(url)}"><img src="${imgSrc(p)}" width="140" alt="" style="display:block;width:140px;max-width:40%;height:auto;border-radius:6px;margin:0 0 14px"></a>` : ""}
 <a href="${esc(url)}" style="${SF};font-size:${lead ? 26 : 20}px;line-height:1.25;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
 <p style="${F};font-size:15px;line-height:1.55;color:#444;margin:8px 0 0">${esc(p.dek || "")}</p>
 ${lead && tk.length ? `<ul style="${F};font-size:15px;line-height:1.55;color:#333;margin:12px 0 0;padding-left:20px">${tk.map((t) => `<li style="margin:0 0 4px">${esc(t)}</li>`).join("")}</ul>` : ""}
@@ -620,8 +620,7 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
 <tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
-<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0">${esc(s.name)} news is written with AI assistance from at least three independent sources and approved by ${esc(s.editor || "our editor")} before publication. It is not financial or professional advice.</p>
-<p style="${F};font-size:13px;line-height:1.6;color:#666;margin:10px 0 0"><a href="${esc(base)}/" style="color:#666">${esc(base.replace(/^https?:\/\//, ""))}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
+<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(base.replace(/^https?:\/\//, ""))}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
 <p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
 </table></td></tr></table></body></html>`;
 }
