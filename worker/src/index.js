@@ -5,6 +5,7 @@ import CSS from "./site.css";
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+const VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 const FONTS = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,650;0,8..60,700;1,8..60,500&display=swap";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -61,9 +62,11 @@ function header(s, base) {
   return `<header class="sh"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><nav><a href="${esc(base)}/">News</a><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a></nav><a class="btn sm" href="#brief">Daily Brief</a></header>`;
 }
 function footer(s, base) {
-  return `<footer class="sf">© ${new Date().getFullYear()} ${esc(s.name)} · <a href="https://${esc(s.domain)}/">Home</a> · <a href="${esc(base)}/">News</a> · Corrections: ${esc(s.corrections || `corrections@${s.domain}`)} · <a href="${esc(base)}/feed.xml">RSS</a></footer>`;
+  const mail = s.corrections || `corrections@${s.domain}`;
+  const aff = s.id === "cb" ? " Partner links are labeled and never shape coverage." : "";
+  return `<footer class="sf"><div class="sf-in"><div class="sf-brand"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><p>The day's ${esc(s.beat || "news")}, sourced from at least three independent publishers and checked by an editor before it runs.</p></div><nav class="sf-col" aria-label="Read"><b>Read</b><a href="${esc(base)}/">Latest news</a><a href="#brief">The Daily Brief</a><a href="${esc(base)}/feed.xml">RSS feed</a></nav><nav class="sf-col" aria-label="Company"><b>${esc(s.name)}</b><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="mailto:${esc(mail)}">Corrections</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by people.${aff}</p></div></div><div class="sf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
-const nlForm = (s, cls, h, p) => `<aside class="nl ${cls}" id="${cls ? "" : "brief"}"><b>${esc(h)}</b><p>${esc(p)}</p><form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email"><button class="btn">Subscribe</button></form></aside>`;
+const nlForm = (s, id, h, p) => `<aside class="nl"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p></div><form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">Subscribe</button></form><p class="nl-fine">Free. Unsubscribe in one click. We never share your address.</p></aside>`;
 
 // Blue Nile affiliate deep link — same params and shape slugs as caratbase/assets/partners.js
 const BN_AFF = "a_aid=o3pbbkxavl0np&utm_source=pap&utm_medium=affiliates";
@@ -85,7 +88,7 @@ function blueNileBox(d) {
   const ct = parseFloat(o.carat_from) > 0 ? `${parseFloat(o.carat_from).toFixed(1)}${parseFloat(o.carat_to) > parseFloat(o.carat_from) ? `–${parseFloat(o.carat_to).toFixed(1)}` : ""} ct ` : "";
   const spec = `${ct}${shape || "any shape"} · G color and up · VS2 and up`;
   const btn = (l, cls) => `<a class="btn${cls}" href="${esc(bnLink(o, l))}" rel="sponsored nofollow noopener" target="_blank">${l ? "Lab-grown" : "Natural"} at Blue Nile</a>`;
-  return `<aside class="shop"><span class="chip">Shop the story</span><b>Compare real stones that match this story</b><p class="muted small">${esc(spec)}. Live inventory, filtered for you.</p><div class="row">${btn(lab, "")}${btn(!lab, " ghost")}</div><p class="ftc">Affiliate disclosure: we may earn a commission if you buy through these links, at no extra cost to you. It never affects what we report.</p></aside>`;
+  return `<aside class="shop"><div class="shop-top"><span class="eyebrow">Shop the story</span><span class="shop-tag">Partner · Blue Nile</span></div><b>Compare real stones that match this story</b><p class="shop-spec">${esc(spec)}</p><p class="shop-sub">Live inventory, pre-filtered to the specs above.</p><div class="row">${btn(lab, "")}${btn(!lab, " ghost")}</div><p class="ftc">Affiliate disclosure: we may earn a commission if you buy through these links, at no extra cost to you. It never affects what we report.</p></aside>`;
 }
 const shareBar = (url, title) => {
   const u = encodeURIComponent(url), t = encodeURIComponent(title);
@@ -116,7 +119,7 @@ function renderArticle(req, s, post, related, opts = {}) {
     if (i === 0 && d.pull) h += `<blockquote class="pq">${esc(String(d.pull).replace(/\s*\[\d+\]/g, ""))}</blockquote>`;
     if (i === 3 && s.id === "cb") h += blueNileBox(d);
     if (i === 1) h += `<aside class="cta-card"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></aside>`;
-    if (i === 2) h += nlForm(s, "", "The Daily Brief", `The day's ${s.beat || "news"} in five minutes. Free.`);
+    if (i === 2) h += nlForm(s, "", "The stories that matter, in one email", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`);
     return h;
   }).join("");
   const words = JSON.stringify(sections).split(/\s+/).length;
@@ -155,7 +158,7 @@ ${faqHtml}
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 <div class="srcs"><b>Sources</b><ol>${src}</ol></div>
 <div class="author"><b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p></div>
-${nlForm(s, "end", "Get this in your inbox tomorrow", `The Daily Brief from ${s.name}. Free, unsubscribe any time.`)}
+${nlForm(s, "brief", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`)}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol></nav></aside></main>
 ${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
@@ -178,7 +181,7 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
   if (partial) return list + tail;
   const feed = (list || `<p class="muted">No stories published yet.</p>`) + tail;
   const intro = page === 1 ? `<span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>` : `<h1>${esc(s.name)} News <span class="muted">· page ${page}</span></h1>`;
-  const body = `${header(s, base)}<main class="idx" id="main">${intro}<div class="feed" aria-live="polite">${feed}</div>${nlForm(s, "end", "The Daily Brief", `The day's ${s.beat} in five minutes. Free.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
+  const body = `${header(s, base)}<main class="idx" id="main">${intro}<div class="feed" aria-live="polite">${feed}</div>${nlForm(s, "brief", "Start your day already briefed", `The day's ${s.beat} in five minutes, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
   return shell({ s, title: `${s.name} News: ${s.beat}${page > 1 ? ` (page ${page})` : ""}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: pageUrl(page), body, noindex: !indexable(s),
     head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">${page > 1 ? `<link rel="prev" href="${esc(pageUrl(page - 1))}">` : ""}${more ? `<link rel="next" href="${esc(pageUrl(page + 1))}">` : ""}` });
 }
@@ -339,8 +342,14 @@ async function handle(req, env, ctx) {
     }
     if (p === "/api/ai/image" && m === "POST") {
       const b = await req.json();
-      const r = await env.AI.run(IMAGE_MODEL, { prompt: b.prompt, steps: 6 });
+      const r = await env.AI.run(IMAGE_MODEL, { prompt: b.prompt, steps: 8 });
       return json({ image: r.image });
+    }
+    if (p === "/api/ai/vision" && m === "POST") {
+      // image QC: a vision model looks at the generated picture and answers the checklist in b.prompt
+      const b = await req.json();
+      const r = await env.AI.run(VISION_MODEL, { messages: [{ role: "user", content: [{ type: "text", text: b.prompt }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b.image}` } }] }], max_tokens: b.max_tokens || 300, temperature: 0 });
+      return json({ text: typeof r.response === "string" ? r.response : JSON.stringify(r.response) });
     }
     if (p === "/api/images" && m === "POST") {
       const bytes = await req.arrayBuffer();
