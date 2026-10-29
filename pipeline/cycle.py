@@ -344,6 +344,39 @@ def write(s, sources, feedback=None):
         return extract_json(r["text"]), r.get("usage") or {}
 
 
+def expand(s, sources, d):
+    """Llama stops near 300 words on long JSON; grow each thin section in its own small call."""
+    usage = {}
+    for sec in d.get("sections") or []:
+        paras = sec.get("paras") or []
+        if len(" ".join(paras).split()) >= 120:
+            continue
+        cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", " ".join(paras)) if 0 < int(n) <= len(sources)} | {1})
+        src = "\n\n".join(f"[{n}] {sources[n - 1]['publisher']}\n{sources[n - 1]['text'][:2500]}" for n in cited)
+        msgs = [{"role": "system", "content": SYSTEM.split("Return ONLY")[0].format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers"))},
+                {"role": "user", "content": f"SOURCES\n\n{src}\n\nArticle: {d.get('title', '')}\nSection heading: {sec.get('h', '')}\nCurrent draft: {json.dumps(paras)}\n\n"
+                 "Rewrite this section as exactly 3 paragraphs. Each paragraph has 3-4 complete sentences (50-65 words) and at least one [n] citation using the numbers above. "
+                 "Add concrete facts, names and figures from the sources; do not repeat other sections. Return ONLY JSON: {\"paras\": [\"...\", \"...\", \"...\"]}"}]
+        try:
+            r = api("/api/ai/chat", {"messages": msgs, "max_tokens": 900, "temperature": 0.4}, timeout=120)
+            new = extract_json(r["text"]).get("paras") or []
+            if len(" ".join(new).split()) > len(" ".join(paras).split()):
+                sec["paras"] = [str(x) for x in new[:4]]
+            for k, v in (r.get("usage") or {}).items():
+                usage[k] = usage.get(k, 0) + (v if isinstance(v, (int, float)) else 0)
+        except Exception as e:
+            print(f"  expand failed: {e}")
+    return d, usage
+
+
+def draft(s, sources, feedback=None):
+    d, usage = write(s, sources, feedback)
+    if 150 <= len(body_text(d).split()) < 560:
+        d, u2 = expand(s, sources, d)
+        usage = {k: usage.get(k, 0) + u2.get(k, 0) for k in set(usage) | set(u2) if isinstance(usage.get(k, 0), (int, float))}
+    return d, usage
+
+
 # ---------- QC ----------
 def all_text(d):
     parts = [d.get("title", ""), d.get("dek", "")] + list(d.get("takeaways") or [])
@@ -497,7 +530,11 @@ def run_site(s, args):
         if writes == 2:
             break
         writes += 1
-        d, usage = write(s, sources)
+        try:
+            d, usage = draft(s, sources)
+        except Exception as e:
+            print(f"  write failed, next story: {type(e).__name__}: {str(e)[:120]}")
+            continue
         gates = qc(s, d, sources)
         tries = 1
         fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
@@ -505,7 +542,11 @@ def run_site(s, args):
         if fails:
             # a stub draft anchors the model if fed back, so rewrite those from scratch
             fb = None if words1 < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
-            d2, usage = write(s, sources, fb)
+            try:
+                d2, usage = draft(s, sources, fb)
+            except Exception as e:
+                print(f"  redraft failed: {type(e).__name__}")
+                d2 = d
             g2 = qc(s, d2, sources)
             tries = 2
             if sum(x["pass"] for x in g2) >= sum(x["pass"] for x in gates):
