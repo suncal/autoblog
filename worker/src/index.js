@@ -632,7 +632,7 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
 <tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${toc}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
-<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(base.replace(/^https?:\/\//, ""))}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
+<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(s.name)}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
 <p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
 </table></td></tr></table></body></html>`;
 }

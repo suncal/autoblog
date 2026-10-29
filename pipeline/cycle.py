@@ -847,7 +847,25 @@ def named_person(d):
     return t if t.upper() != "NONE" and 1 < len(t.split()) <= 4 and surname in text else ""
 
 
-def crop_wide(raw, ratio=16 / 9, top=0.25):
+def face_focus(raw):
+    """Where the face sits in a photo, as a fraction of its height (eyes line), from the vision model; None if unknown."""
+    try:
+        import io
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        im.thumbnail((768, 768))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+        q = ('Answer ONLY JSON: {"eyes_y": number} where eyes_y is how far down the image the main person\'s eyes are, '
+             'as a fraction of the image height (0 = top edge, 1 = bottom edge).')
+        y = float(extract_json(api("/api/ai/vision", {"prompt": q, "image": base64.b64encode(buf.getvalue()).decode()}, timeout=90)["text"])["eyes_y"])
+        return y if 0.05 <= y <= 0.95 else None
+    except Exception as e:
+        print(f"  face focus unknown ({type(e).__name__})")
+        return None
+
+
+def crop_wide(raw, ratio=16 / 9, top=0.25, focus=None):
     """Crop a photo to 16:9, keeping the upper part (where faces are) the way the
     site's object-position 50% 25% does, so email clients without object-fit get
     the same frame. Returns the input unchanged if Pillow is missing or it fails."""
@@ -860,7 +878,8 @@ def crop_wide(raw, ratio=16 / 9, top=0.25):
             return raw
         if w / h < ratio:
             nh = round(w / ratio)
-            y = round((h - nh) * top)
+            # with a known eye line, put it 40% down the frame so the whole face, chin included, stays in
+            y = round((h - nh) * top) if focus is None else min(max(round(focus * h - 0.4 * nh), 0), h - nh)
             im = im.crop((0, y, w, y + nh))
         else:
             nw = round(h * ratio)
@@ -1004,7 +1023,7 @@ def run_site(s, args):
             pp = person_photo(d)
             if pp:
                 try:
-                    cropped = crop_wide(pp[0])
+                    cropped = crop_wide(pp[0], focus=face_focus(pp[0]))
                     image_id = api("/api/images", raw=cropped, ctype="image/png" if cropped[:4] == b"\x89PNG" else "image/jpeg")["id"]
                 except Exception as e:
                     print(f"  person photo upload failed ({type(e).__name__}), using a generated scene")
