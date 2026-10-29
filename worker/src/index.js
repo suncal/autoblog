@@ -305,6 +305,7 @@ const WORKER_ORIGIN = "https://autoblog.sunnyatlanta20.workers.dev";
 const pubBase = (s) => (s.base_url || `${WORKER_ORIGIN}/news/${s.id}`).replace(/\/$/, "");
 const ico = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
+  pulse: ico('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
   home: ico('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
   queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
   mail: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
@@ -331,9 +332,10 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const pend = (await q1(env, "SELECT COUNT(*) n FROM posts WHERE status='pending_review'"))?.n || 0;
   const held = (await q1(env, "SELECT COUNT(*) n FROM campaigns WHERE status='held'"))?.n || 0;
   const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries"))?.n || 0;
-  const live = (await q1(env, "SELECT COUNT(*) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
+  const live = (await q1(env, "SELECT COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
   const nav = [
     ["/admin", "home", "Overview", ""],
+    ["/admin/traffic", "pulse", "Live traffic", live ? `<span class="ct hot">${live}</span>` : ""],
     ["/admin/queue", "queue", "Review queue", pend ? `<span class="ct hot">${pend}</span>` : ""],
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
     ["/admin/subscribers", "users", "Subscribers", ""],
@@ -462,6 +464,95 @@ async function adminSite(req, env, id) {
     '<meta http-equiv="refresh" content="60">', actions);
 }
 
+const RANGES = { "1h": ["Last hour", 3600000], today: ["Today", 0], "7d": ["7 days", 7 * 86400000], "30d": ["30 days", 30 * 86400000] };
+const rangeStart = (r) => r === "today" ? `${dayISO(0)}T00:00:00.000Z` : new Date(Date.now() - (RANGES[r] || RANGES.today)[1]).toISOString();
+async function trafficJson(req, env) {
+  const u = new URL(req.url);
+  const sites = await allSites(env);
+  const site = sites.some((s) => s.id === u.searchParams.get("site")) ? u.searchParams.get("site") : "";
+  const sid = u.searchParams.get("sid");
+  const ttl = Object.fromEntries((await qa(env, "SELECT site, slug, title FROM posts WHERE status='published' ORDER BY published_at DESC LIMIT 2000")).map((p) => [`${p.site}/${p.slug}`, p.title]));
+  const titleOf = (s, path) => { const slug = path.replace(/\/$/, "").split("/").pop(); return ttl[`${s}/${slug}`] || (slug && slug !== "news" ? path : "Homepage"); };
+  const J = (o) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  if (sid) return J({ journey: (await qa(env, "SELECT at, path, dur, site FROM views WHERE sid=? ORDER BY id LIMIT 50", sid.slice(0, 24))).map((r) => ({ ...r, title: titleOf(r.site, r.path) })) });
+  const range = RANGES[u.searchParams.get("range")] ? u.searchParams.get("range") : "today";
+  const since = rangeStart(range);
+  const W = `at>=?${site ? " AND site=?" : ""}`, wb = site ? [since, site] : [since];
+  const top = (expr, extra = "", n = 10) => qa(env, `SELECT ${expr} k, COUNT(*) n FROM views WHERE ${W} ${extra} GROUP BY k HAVING k<>'' ORDER BY n DESC LIMIT ${n}`, ...wb);
+  const live5 = new Date(Date.now() - 300000).toISOString();
+  const [active, totals, feed, src, refs, kws, utm, camp, land, pages, geo, dev, br, os, bySite, ranks] = await Promise.all([
+    qa(env, "SELECT site, COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>? GROUP BY site", live5),
+    q1(env, `SELECT COUNT(*) views, COUNT(DISTINCT NULLIF(vid,'')) visitors, COUNT(DISTINCT NULLIF(sid,'')) sessions, COUNT(DISTINCT CASE WHEN newv=1 THEN vid END) newv, ROUND(AVG(dur)) dur FROM views WHERE ${W}`, ...wb),
+    qa(env, `SELECT id, site, at, path, src, ref, ref_url, kw, country, city, region, org, device, browser, os, utm_source, utm_medium, utm_campaign, sid, newv, dur, lang FROM views${site ? " WHERE site=?" : ""} ORDER BY id DESC LIMIT 60`, ...(site ? [site] : [])),
+    top("src"), top("ref", "AND src<>'internal'"), top("kw", "", 15),
+    top("utm_source || CASE WHEN utm_medium<>'' THEN ' / ' || utm_medium ELSE '' END"), top("utm_campaign"),
+    top("site || '|' || path", "AND src<>'internal'"), top("site || '|' || path"),
+    top("CASE WHEN city<>'' THEN city || ', ' || country ELSE country END", "", 12), top("device"), top("browser"), top("os"), top("site"),
+    qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
+  ]);
+  const sids = [...new Set(feed.map((r) => r.sid).filter(Boolean))];
+  const depth = sids.length ? Object.fromEntries((await qa(env, `SELECT sid, COUNT(*) n FROM views WHERE sid IN (${sids.map(() => "?").join(",")}) GROUP BY sid`, ...sids)).map((r) => [r.sid, r.n])) : {};
+  const slugOfPost = Object.fromEntries((await qa(env, "SELECT id, slug FROM posts WHERE status='published' ORDER BY published_at DESC LIMIT 2000")).map((p) => [p.id, p.slug]));
+  const rankBy = {}; // site/slug -> best Google News query that story ranks for
+  for (const r of ranks) if (r.position && r.post_id && slugOfPost[r.post_id]) { const k = `${r.site}/${slugOfPost[r.post_id]}`; if (!rankBy[k]) rankBy[k] = r; }
+  const pg = (rows) => rows.map((r) => { const [s, path] = r.k.split("|"); return { site: s, path, title: titleOf(s, path), n: r.n }; });
+  return J({
+    at: now(), range, site,
+    active: Object.fromEntries(active.map((r) => [r.site, r.n])),
+    totals,
+    feed: feed.map((r) => { const slug = r.path.replace(/\/$/, "").split("/").pop(); const gq = rankBy[`${r.site}/${slug}`]; return { ...r, title: titleOf(r.site, r.path), pages: depth[r.sid] || 1, likely: !r.kw && (r.src === "gnews" || r.src === "google") && gq ? `${gq.query} (#${gq.position} on Google News)` : "" }; }),
+    src, refs, kws, utm, camp, land: pg(land), pages: pg(pages), geo, dev, br, os, bySite,
+    gn: ranks.filter((r) => r.position).slice(0, 15).map((r) => ({ site: r.site, query: r.query, position: r.position, title: r.post_id && slugOfPost[r.post_id] ? titleOf(r.site, "/" + slugOfPost[r.post_id]) : "" })),
+  });
+}
+const TRAFFIC_JS = String.raw`(()=>{const $=s=>document.querySelector(s),E=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),N=n=>(n||0).toLocaleString(),SITES=JSON.parse($('#tsites').textContent),L=JSON.parse($('#tlabels').textContent);
+const FL=c=>c&&c.length===2&&c!=='XX'&&c!=='T1'?String.fromCodePoint(...[...c.toUpperCase()].map(x=>127397+x.charCodeAt(0))):'';
+const ago=t=>{const s=Math.max(0,(Date.now()-new Date(t))/1000);return s<60?Math.round(s)+'s ago':s<3600?Math.round(s/60)+'m ago':s<86400?Math.round(s/3600)+'h ago':Math.round(s/86400)+'d ago'};
+const dur=d=>d==null?'':d<60?Math.round(d)+'s':Math.floor(d/60)+'m '+Math.round(d%60)+'s';
+const sn=id=>SITES[id]?.name||id,dot=id=>'<i class="dot" style="background:'+E(SITES[id]?.accent||'#888')+'"></i>';
+const bars=(rows,lab=r=>r.k)=>{if(!rows.length)return'<p class="empty"><b>Nothing yet in this range.</b></p>';const t=rows.reduce((a,r)=>a+r.n,0)||1;return'<ul class="srcs">'+rows.map(r=>'<li><span title="'+E(lab(r))+'">'+E(lab(r))+'</span><span class="tr"><i style="width:'+Math.max(2,Math.round(r.n/t*100))+'%"></i></span><b>'+N(r.n)+'</b></li>').join('')+'</ul>'};
+const plist=rows=>rows.length?'<ul class="srcs pl">'+rows.map(r=>'<li><span>'+dot(r.site)+'<a href="'+E((SITES[r.site]?.origin||'')+r.path)+'" target="_blank" rel="noopener">'+E(r.title)+'</a></span><b>'+N(r.n)+'</b></li>').join('')+'</ul>':'<p class="empty"><b>Nothing yet in this range.</b></p>';
+const where=r=>{const src=L[r.src]||r.src;if(r.utm_source)return src+' · campaign '+[r.utm_source,r.utm_medium,r.utm_campaign].filter(Boolean).join(' / ');return r.ref&&r.src!=='internal'&&r.src!=='direct'?src+' · '+r.ref:src};
+const row=r=>'<li data-sid="'+E(r.sid)+'"><div class="tm"><div class="p">'+dot(r.site)+'<b>'+E(sn(r.site))+'</b> · '+E(r.title)+'</div><div class="meta"><span class="tag src-'+E(r.src)+'">'+E(where(r))+'</span>'+(r.kw?'<span class="tag kw">Keyword: '+E(r.kw)+'</span>':'')+(r.likely?'<span class="tag lk" title="This story ranks for this Google News search. Google hides the exact query.">Likely search: '+E(r.likely)+'</span>':'')+'<span class="tag">'+FL(r.country)+' '+E([r.city,r.region,r.country].filter(Boolean).join(', ')||'Unknown place')+'</span><span class="tag">'+E([r.device,r.os,r.browser].filter(Boolean).join(' · '))+'</span>'+(r.org?'<span class="tag">'+E(r.org)+'</span>':'')+'<span class="tag">'+(r.newv?'New visitor':'Returning')+'</span>'+(r.pages>1?'<button class="tag jb" type="button">'+r.pages+' pages this visit</button>':'')+(r.dur!=null?'<span class="tag">Read '+dur(r.dur)+'</span>':'')+'</div><div class="jr" hidden></div></div><span class="small muted when" data-t="'+E(r.at)+'">'+ago(r.at)+'</span></li>';
+let last=null;async function load(){if(document.hidden)return;try{const r=await fetch('/admin/traffic.json'+location.search,{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();last=d;
+const act=Object.values(d.active).reduce((a,b)=>a+b,0);$('#t-act').textContent=N(act);$('#t-act-s').innerHTML=Object.keys(SITES).map(id=>dot(id)+E(sn(id))+' '+N(d.active[id]||0)).join(' &nbsp; ');
+$('#t-views').textContent=N(d.totals?.views);$('#t-vis').textContent=N(d.totals?.visitors);$('#t-vis-s').textContent=N(d.totals?.newv)+' new · '+N(d.totals?.sessions)+' visits';$('#t-dur').textContent=d.totals?.dur!=null?dur(d.totals.dur):'n/a';
+const open=new Set([...document.querySelectorAll('#t-feed .jr:not([hidden])')].map(x=>x.closest('li').dataset.sid));
+$('#t-feed').innerHTML=d.feed.length?d.feed.map(row).join(''):'<li class="empty"><b>Waiting for the first reader.</b> Visits appear here within seconds.</li>';
+open.forEach(s=>{const li=document.querySelector('#t-feed li[data-sid="'+CSS.escape(s)+'"]');if(li)journey(li)});
+$('#t-src').innerHTML=bars(d.src,r=>L[r.k]||r.k);$('#t-site').innerHTML=bars(d.bySite,r=>sn(r.k));$('#t-refs').innerHTML=bars(d.refs);
+$('#t-kw').innerHTML=bars(d.kws);$('#t-utm').innerHTML=bars(d.utm);$('#t-camp').innerHTML=bars(d.camp);
+$('#t-land').innerHTML=plist(d.land);$('#t-pages').innerHTML=plist(d.pages);$('#t-geo').innerHTML=bars(d.geo,r=>(FL(r.k.split(', ').pop())+' '+r.k).trim());
+$('#t-dev').innerHTML=bars(d.dev);$('#t-br').innerHTML=bars(d.br);$('#t-os').innerHTML=bars(d.os);
+$('#t-gn').innerHTML=d.gn.length?'<div class="tscroll"><table class="tbl"><thead><tr><th>Search</th><th>Blog</th><th>Position</th><th>Our story</th></tr></thead><tbody>'+d.gn.map(g=>'<tr><td>'+E(g.query)+'</td><td>'+dot(g.site)+E(sn(g.site))+'</td><td><span class="rank'+(g.position<=3?' top':'')+'">#'+g.position+'</span></td><td class="small">'+E(g.title)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="empty"><b>No Google News rankings yet.</b></p>';
+$('#t-upd').textContent='Updated '+new Date().toLocaleTimeString();$('#t-upd').classList.remove('bad')}catch(e){$('#t-upd').textContent='Connection lost, retrying';$('#t-upd').classList.add('bad')}}
+async function journey(li){const jr=li.querySelector('.jr');jr.hidden=false;jr.innerHTML='<span class="small muted">Loading the path through the site</span>';try{const d=await (await fetch('/admin/traffic.json?sid='+encodeURIComponent(li.dataset.sid),{cache:'no-store'})).json();jr.innerHTML='<ol>'+d.journey.map(j=>'<li><span class="small muted">'+new Date(j.at).toLocaleTimeString()+'</span> '+E(j.title)+(j.dur!=null?' <span class="small muted">· '+dur(j.dur)+'</span>':'')+'</li>').join('')+'</ol>'}catch(e){jr.textContent='Could not load this visit.'}}
+document.addEventListener('click',e=>{const b=e.target.closest('.jb');if(!b)return;const li=b.closest('li[data-sid]'),jr=li.querySelector('.jr');if(!jr.hidden){jr.hidden=true;return}journey(li)});
+setInterval(()=>document.querySelectorAll('#t-feed .when').forEach(x=>x.textContent=ago(x.dataset.t)),1000);
+load();setInterval(load,5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})})()`;
+async function adminTraffic(req, env) {
+  const u = new URL(req.url);
+  const sites = await allSites(env);
+  const site = u.searchParams.get("site") || "", range = RANGES[u.searchParams.get("range")] ? u.searchParams.get("range") : "today";
+  const qs = (o) => { const p = new URLSearchParams({ ...(site ? { site } : {}), range, ...o }); for (const [k, v] of [...p]) if (!v) p.delete(k); return `/admin/traffic?${p}`; };
+  const siteChips = [["", "All blogs"], ...sites.map((s) => [s.id, s.name])].map(([id, l]) => `<a class="chip" href="${esc(qs({ site: id }))}"${id === site ? ' aria-current="page"' : ""}>${l === "All blogs" ? "" : `<i class="dot" style="background:${esc(sites.find((s) => s.id === id)?.accent || "#888")}"></i>`}${esc(l)}</a>`).join("");
+  const rangeChips = Object.entries(RANGES).map(([k, [l]]) => `<a class="chip" href="${esc(qs({ range: k }))}"${k === range ? ' aria-current="page"' : ""}>${l}</a>`).join("");
+  const siteMap = Object.fromEntries(sites.map((s) => [s.id, { name: s.name, accent: s.accent, origin: new URL(pubBase(s)).origin }]));
+  const card = (id, h, sub = "") => `<section class="card"><div class="card-h"><h2>${h}</h2>${sub ? `<span class="small muted">${sub}</span>` : ""}</div><div class="card-b" id="${id}"><p class="empty"><b>Loading</b></p></div></section>`;
+  const rl = RANGES[range][0].toLowerCase();
+  return adminShell(env, "/admin/traffic", "Live traffic", "Every reader across all blogs, as they arrive: where they came from, what brought them, what they read. Updates every 5 seconds.",
+    `<div class="chips tchips">${siteChips}</div><div class="chips tchips">${rangeChips}<span class="small muted" id="t-upd" aria-live="polite"></span></div>
+<section class="stats">${stat('<span class="live-dot"></span>Active now', '<span id="t-act">0</span>', '<span id="t-act-s"></span>')}${stat(`Views, ${rl}`, '<span id="t-views">0</span>', "bots excluded")}${stat(`Visitors, ${rl}`, '<span id="t-vis">0</span>', '<span id="t-vis-s"></span>')}${stat("Average read time", '<span id="t-dur">n/a</span>', "per page view")}</section>
+<section class="card"><div class="card-h"><h2>Live visitor feed</h2><span class="small muted">newest first, last 60 page views</span></div><ul class="feed tfeed" id="t-feed"><li class="empty"><b>Loading</b></li></ul></section>
+<div class="tgrid">${card("t-src", "Traffic sources", rl)}${card("t-site", "Which blog", rl)}${card("t-refs", "Referring sites", rl)}</div>
+<div class="tgrid">${card("t-kw", "Search keywords", "Bing, Yahoo, DuckDuckGo and campaign terms")}${card("t-utm", "Campaign source / medium", "from utm tags")}${card("t-camp", "Campaigns", "utm_campaign")}</div>
+<div class="split">${card("t-land", "Landing pages", "the first page from outside")}${card("t-pages", "All pages viewed", rl)}</div>
+<div class="tgrid">${card("t-geo", "Cities and countries", rl)}${card("t-dev", "Devices", rl)}${card("t-os", "Operating systems", rl)}</div>
+<div class="split">${card("t-gn", "Google News searches we rank for", "these are the searches that bring Google News readers")}${card("t-br", "Browsers and apps", rl)}</div>
+<p class="note info">Google hides the exact search words from every website. For Google readers this page shows the Google News searches the story ranks for as "Likely search". Exact Google search terms need Google Search Console, which you can connect once each domain is verified.</p>
+<script type="application/json" id="tsites">${JSON.stringify(siteMap).replace(/</g, "\\u003c")}</script><script type="application/json" id="tlabels">${JSON.stringify(SRC_LABEL)}</script><script>${TRAFFIC_JS}</script>`);
+}
+
 async function adminPreview(req, env, id) {
   const post = await env.DB.prepare("SELECT * FROM posts WHERE id=?").bind(id).first();
   if (!post) return null;
@@ -534,22 +625,47 @@ function srcOf(ref, host) {
   if (/(^|\.)google\./.test(h)) return "google";
   if (/bing\.|duckduckgo\.|yahoo\.|ecosia\.|brave\.|search\./.test(h)) return "search";
   if (/facebook\.|fb\.|t\.co$|twitter\.|x\.com$|linkedin\.|lnkd\.|reddit\.|instagram\.|threads\.|youtube\./.test(h)) return "social";
-  if (/mail\.|outlook\./.test(h)) return "direct";
+  if (/googlequicksearchbox/.test(h)) return "google";
+  if (/mail\.|outlook\.|com\.google\.android\.gm/.test(h)) return "direct";
   return "other";
 }
+function uaInfo(ua) {
+  const device = /iPad|Tablet|PlayBook|Silk/i.test(ua) ? "tablet" : /Mobi|Android|iPhone|iPod/i.test(ua) ? "mobile" : "desktop";
+  const browser = /FBAN|FBAV|FB_IAB/.test(ua) ? "Facebook app" : /Instagram/.test(ua) ? "Instagram app" : /LinkedInApp/.test(ua) ? "LinkedIn app" : /GSA\//.test(ua) ? "Google app" : /Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /SamsungBrowser/.test(ua) ? "Samsung" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Other";
+  const os = /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Other";
+  return { device, browser, os };
+}
+// Search keyword when the referrer still carries it (Bing, Yahoo, DuckDuckGo, Yandex, Baidu); Google strips it.
+function kwOf(ref) {
+  try { const u = new URL(ref); for (const k of ["q", "p", "query", "text", "wd", "k"]) { const v = u.searchParams.get(k); if (v) return v.trim().slice(0, 120); } } catch {}
+  return "";
+}
+const clip = (v, n) => String(v ?? "").slice(0, n);
 async function recordHit(req, env) {
-  if (BOT_RE.test(req.headers.get("user-agent") || "")) return new Response(null, { status: 204 });
+  const ua = req.headers.get("user-agent") || "";
+  if (BOT_RE.test(ua)) return new Response(null, { status: 204 });
   const b = parse(await req.text(), {});
   const s = b.s && (await getSite(env, String(b.s).slice(0, 8)));
   if (!s) return new Response(null, { status: 204 });
+  const path = clip(b.p || "/", 300);
+  if (b.e) {
+    const d = Math.max(0, Math.min(3600, Math.round(Number(b.d) || 0)));
+    if (b.sid) await env.DB.prepare("UPDATE views SET dur=? WHERE id=(SELECT id FROM views WHERE sid=? AND site=? AND path=? ORDER BY id DESC LIMIT 1)").bind(d, clip(b.sid, 24), s.id, path).run();
+    return new Response(null, { status: 204 });
+  }
   const at = now();
   const host = s.base_url ? new URL(s.base_url).host : new URL(WORKER_ORIGIN).host;
   let refHost = ""; try { refHost = new URL(b.r).host; } catch {}
-  await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country) VALUES (?,?,?,?,?,?,?)")
-    .bind(s.id, at.slice(0, 10), at, String(b.p || "/").slice(0, 300), srcOf(b.r, host), refHost.slice(0, 120), req.cf?.country || "").run();
+  const u = b.u || {}, cf = req.cf || {}, ui = uaInfo(ua);
+  const src = srcOf(b.r, host);
+  await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country, city, region, tz, org, device, browser, os, kw, ref_url, utm_source, utm_medium, utm_campaign, sid, vid, newv, lang, screen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(s.id, at.slice(0, 10), at, path, src, refHost.slice(0, 120), cf.country || "", clip(cf.city, 60), clip(cf.region, 60), clip(cf.timezone, 40), clip(cf.asOrganization, 80),
+      ui.device, ui.browser, ui.os, src === "internal" ? "" : clip(kwOf(b.r) || u.t, 120), src === "internal" ? "" : clip(b.r, 300),
+      clip(u.s, 60), clip(u.m, 60), clip(u.c, 80), clip(b.sid, 24), clip(b.vid, 24), b.nv ? 1 : 0, clip(b.l, 16), Number(b.w) || 0).run();
   return new Response(null, { status: 204 });
 }
-const BEACON = (s) => `<script>try{navigator.sendBeacon(${JSON.stringify(pubBase(s) + "/hit")},JSON.stringify({s:${JSON.stringify(s.id)},p:location.pathname,r:document.referrer}))}catch(e){}</script>`;
+const BEACON_JS = "(()=>{const U=__U__,S=__S__,g=(t,k)=>{try{let v=t.getItem(k);if(!v){v=Math.random().toString(36).slice(2,12);t.setItem(k,v);return[v,1]}return[v,0]}catch(e){return['',0]}};const[sid]=g(sessionStorage,'ab_s'),[vid,nv]=g(localStorage,'ab_v'),q=new URLSearchParams(location.search),t0=Date.now(),p=location.pathname;let done=0;const b=o=>{try{navigator.sendBeacon(U,JSON.stringify(o))}catch(e){}};b({s:S,p,r:document.referrer,sid,vid,nv,l:navigator.language,w:screen.width,u:{s:q.get('utm_source'),m:q.get('utm_medium'),c:q.get('utm_campaign'),t:q.get('utm_term')}});const end=()=>{if(done)return;done=1;b({s:S,e:1,p,sid,d:(Date.now()-t0)/1000})};addEventListener('pagehide',end);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')end()})})()";
+const BEACON = (s) => `<script>${BEACON_JS.replace("__U__", JSON.stringify(pubBase(s) + "/hit")).replace("__S__", JSON.stringify(s.id))}</script>`;
 
 async function rankCheck(env) {
   const at = now();
@@ -824,6 +940,8 @@ async function handle(req, env, ctx) {
     if (!(await adminOk(req, env))) return html(loginPage(), 401, { "x-robots-tag": "noindex" });
     const nf = () => html("Not found", 404);
     if (p === "/admin") return html(await adminHome(req, env));
+    if (p === "/admin/traffic") return html(await adminTraffic(req, env));
+    if (p === "/admin/traffic.json") return trafficJson(req, env);
     if (p === "/admin/queue") return html(await adminQueue(req, env));
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
     if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
