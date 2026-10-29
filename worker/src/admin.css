@@ -188,3 +188,19 @@ ul.srcs li span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ell
 ul.srcs.pl li{grid-template-columns:minmax(0,1fr) 44px}
 @media (max-width:1080px){.tgrid{grid-template-columns:1fr}}
 .tgrid ul.srcs li,.split ul.srcs li{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 40px}.split ul.srcs.pl li{grid-template-columns:minmax(0,1fr) 44px}
+.tmapc .card-h h2{display:flex;align-items:center;gap:8px}
+.tmap{position:relative;padding:8px 12px 0}
+.tmap svg{display:block;width:100%;height:auto}
+.tmap .land{fill:var(--soft);stroke:var(--panel);stroke-width:.5}
+.tmap .land.hit{fill:#1a73e8}
+.tmap .heat{fill:#1a73e8;fill-opacity:.35;stroke:#fff;stroke-width:.4}
+.tmap .live .core{fill:var(--c);stroke:#fff;stroke-width:1.2}
+.tmap .live .ring{fill:var(--c);opacity:0;transform-box:fill-box;transform-origin:center;animation:tping 2s ease-out infinite}
+.tmap .live .ring.r2{animation-delay:1s}
+.tmap .live.fresh .core{animation:tflash .9s ease-out 3}
+@keyframes tping{0%{transform:scale(.6);opacity:.7}100%{transform:scale(3.2);opacity:0}}
+@keyframes tflash{0%,100%{transform:scale(1)}50%{transform:scale(1.8)}}
+.tmap .live .core{transform-box:fill-box;transform-origin:center}
+.tmap-tip{position:absolute;pointer-events:none;background:#111827;color:#fff;font-size:12px;line-height:1.35;padding:6px 9px;border-radius:6px;white-space:nowrap;z-index:2}
+.tmap-l{padding:6px 16px 14px;display:flex;align-items:center;gap:8px}
+@media (prefers-reduced-motion:reduce){.tmap .live .ring,.tmap .live.fresh .core{animation:none}.tmap .live .ring{opacity:.25;transform:scale(1.8)}}

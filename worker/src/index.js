@@ -490,6 +490,8 @@ async function adminSite(req, env, id) {
 
 const RANGES = { "1h": ["Last hour", 3600000], today: ["Today", 0], "7d": ["7 days", 7 * 86400000], "30d": ["30 days", 30 * 86400000] };
 const rangeStart = (r) => r === "today" ? `${dayISO(0)}T00:00:00.000Z` : new Date(Date.now() - (RANGES[r] || RANGES.today)[1]).toISOString();
+const coord = (v, max) => { const n = parseFloat(v); return Number.isFinite(n) && Math.abs(n) <= max ? Math.round(n * 100) / 100 : null; };
+
 async function trafficJson(req, env) {
   const u = new URL(req.url);
   const sites = await allSites(env);
@@ -514,6 +516,11 @@ async function trafficJson(req, env) {
     top("CASE WHEN city<>'' THEN city || ', ' || country ELSE country END", "", 12), top("device"), top("browser"), top("os"), top("site"),
     qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
   ]);
+  const [pts, live, ctry] = await Promise.all([
+    qa(env, `SELECT ROUND(lat,1) la, ROUND(lon,1) lo, MAX(city) city, MAX(country) country, COUNT(*) n FROM views WHERE ${W} AND lat IS NOT NULL GROUP BY la, lo ORDER BY n DESC LIMIT 500`, ...wb),
+    qa(env, `SELECT ROUND(lat,1) la, ROUND(lon,1) lo, MAX(city) city, country, MAX(site) site, COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n, MAX(at) last FROM views WHERE at>?${site ? " AND site=?" : ""} GROUP BY la, lo, country`, live5, ...(site ? [site] : [])),
+    top("country", "", 250),
+  ]);
   const sids = [...new Set(feed.map((r) => r.sid).filter(Boolean))];
   const depth = sids.length ? Object.fromEntries((await qa(env, `SELECT sid, COUNT(*) n FROM views WHERE sid IN (${sids.map(() => "?").join(",")}) GROUP BY sid`, ...sids)).map((r) => [r.sid, r.n])) : {};
   const slugOfPost = Object.fromEntries((await qa(env, "SELECT id, slug FROM posts WHERE status='published' ORDER BY published_at DESC LIMIT 2000")).map((p) => [p.id, p.slug]));
@@ -525,7 +532,7 @@ async function trafficJson(req, env) {
     active: Object.fromEntries(active.map((r) => [r.site, r.n])),
     totals,
     feed: feed.map((r) => { const slug = r.path.replace(/\/$/, "").split("/").pop(); const gq = rankBy[`${r.site}/${slug}`]; return { ...r, title: titleOf(r.site, r.path), pages: depth[r.sid] || 1, likely: !r.kw && (r.src === "gnews" || r.src === "google") && gq ? `${gq.query} (#${gq.position} on Google News)` : "" }; }),
-    src, refs, kws, utm, camp, land: pg(land), pages: pg(pages), geo, dev, br, os, bySite,
+    src, refs, kws, utm, camp, land: pg(land), pages: pg(pages), geo, dev, br, os, bySite, map: { pts, live, ctry },
     gn: ranks.filter((r) => r.position).slice(0, 15).map((r) => ({ site: r.site, query: r.query, position: r.position, title: r.post_id && slugOfPost[r.post_id] ? titleOf(r.site, "/" + slugOfPost[r.post_id]) : "" })),
   });
 }
@@ -538,7 +545,7 @@ const bars=(rows,lab=r=>r.k)=>{if(!rows.length)return'<p class="empty"><b>Nothin
 const plist=rows=>rows.length?'<ul class="srcs pl">'+rows.map(r=>'<li><span>'+dot(r.site)+'<a href="'+E((SITES[r.site]?.origin||'')+r.path)+'" target="_blank" rel="noopener">'+E(r.title)+'</a></span><b>'+N(r.n)+'</b></li>').join('')+'</ul>':'<p class="empty"><b>Nothing yet in this range.</b></p>';
 const where=r=>{const src=L[r.src]||r.src;if(r.utm_source)return src+' · campaign '+[r.utm_source,r.utm_medium,r.utm_campaign].filter(Boolean).join(' / ');return r.ref&&r.src!=='internal'&&r.src!=='direct'?src+' · '+r.ref:src};
 const row=r=>'<li data-sid="'+E(r.sid)+'"><div class="tm"><div class="p">'+dot(r.site)+'<b>'+E(sn(r.site))+'</b> · '+E(r.title)+'</div><div class="meta"><span class="tag src-'+E(r.src)+'">'+E(where(r))+'</span>'+(r.kw?'<span class="tag kw">Keyword: '+E(r.kw)+'</span>':'')+(r.likely?'<span class="tag lk" title="This story ranks for this Google News search. Google hides the exact query.">Likely search: '+E(r.likely)+'</span>':'')+'<span class="tag">'+FL(r.country)+' '+E([r.city,r.region,r.country].filter(Boolean).join(', ')||'Unknown place')+'</span><span class="tag">'+E([r.device,r.os,r.browser].filter(Boolean).join(' · '))+'</span>'+(r.org?'<span class="tag">'+E(r.org)+'</span>':'')+'<span class="tag">'+(r.newv?'New visitor':'Returning')+'</span>'+(r.pages>1?'<button class="tag jb" type="button">'+r.pages+' pages this visit</button>':'')+(r.dur!=null?'<span class="tag">Read '+dur(r.dur)+'</span>':'')+'</div><div class="jr" hidden></div></div><span class="small muted when" data-t="'+E(r.at)+'">'+ago(r.at)+'</span></li>';
-let last=null;async function load(){if(document.hidden)return;try{const r=await fetch('/admin/traffic.json'+location.search,{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();last=d;
+let last=null;async function load(){if(document.hidden)return;try{const r=await fetch('/admin/traffic.json'+location.search,{cache:'no-store'});if(!r.ok)throw 0;const d=await r.json();last=d;window.tmap&&window.tmap(d);
 const act=Object.values(d.active).reduce((a,b)=>a+b,0);$('#t-act').textContent=N(act);$('#t-act-s').innerHTML=Object.keys(SITES).map(id=>dot(id)+E(sn(id))+' '+N(d.active[id]||0)).join(' &nbsp; ');
 $('#t-views').textContent=N(d.totals?.views);$('#t-vis').textContent=N(d.totals?.visitors);$('#t-vis-s').textContent=N(d.totals?.newv)+' new · '+N(d.totals?.sessions)+' visits';$('#t-dur').textContent=d.totals?.dur!=null?dur(d.totals.dur):'n/a';
 const open=new Set([...document.querySelectorAll('#t-feed .jr:not([hidden])')].map(x=>x.closest('li').dataset.sid));
@@ -554,6 +561,37 @@ async function journey(li){const jr=li.querySelector('.jr');jr.hidden=false;jr.i
 document.addEventListener('click',e=>{const b=e.target.closest('.jb');if(!b)return;const li=b.closest('li[data-sid]'),jr=li.querySelector('.jr');if(!jr.hidden){jr.hidden=true;return}journey(li)});
 setInterval(()=>document.querySelectorAll('#t-feed .when').forEach(x=>x.textContent=ago(x.dataset.t)),1000);
 load();setInterval(load,5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})})()`;
+// World map for /admin/traffic: countries shaded by readers in the range, pulsing dots for readers active now (like GA4 Realtime).
+const MAP_JS = String.raw`(()=>{const box=document.getElementById('t-map'),leg=document.getElementById('t-map-l'),NS='http://www.w3.org/2000/svg',E=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SITES=JSON.parse(document.getElementById('tsites').textContent);
+const W=960,H=470;let world=null,pending=null,seen=new Map(),svg,gC,gP,gL,proj,path,byName={};
+const dn=new Intl.DisplayNames(['en'],{type:'region'});
+const ALIAS={US:'United States of America',RU:'Russia',KR:'South Korea',KP:'North Korea',CZ:'Czechia',BA:'Bosnia and Herz.',DO:'Dominican Rep.',CD:'Dem. Rep. Congo',CG:'Congo',CF:'Central African Rep.',SS:'S. Sudan',CI:"Côte d'Ivoire",MK:'Macedonia',SZ:'eSwatini',TL:'Timor-Leste',PS:'Palestine',GQ:'Eq. Guinea',SB:'Solomon Is.',FK:'Falkland Is.',TW:'Taiwan',HK:'China',MO:'China',VN:'Vietnam',LA:'Laos',SY:'Syria',IR:'Iran',BO:'Bolivia',VE:'Venezuela',TZ:'Tanzania',MD:'Moldova',BN:'Brunei',MM:'Myanmar',CV:'Cape Verde'};
+const feat=cc=>byName[ALIAS[cc]||'']||byName[(()=>{try{return dn.of(cc)}catch(e){return''}})()];
+const el=(t,a)=>{const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);return n};
+async function init(){try{const r=await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json');const topo=await r.json();world=topojson.feature(topo,topo.objects.countries);
+world.features=world.features.filter(f=>f.properties.name!=='Antarctica');world.features.forEach(f=>byName[f.properties.name]=f);
+proj=d3.geoEquirectangular().fitExtent([[4,4],[W-4,H-4]],world);path=d3.geoPath(proj);
+svg=el('svg',{viewBox:'0 0 '+W+' '+H,role:'img','aria-label':'World map of readers'});gC=el('g',{});gP=el('g',{});gL=el('g',{});svg.append(gC,gP,gL);
+for(const f of world.features){const p=el('path',{d:path(f),class:'land'});p.__f=f;const t=el('title',{});t.textContent=f.properties.name;p.append(t);gC.append(p)}
+box.innerHTML='';box.append(svg);const tip=document.createElement('div');tip.className='tmap-tip';tip.hidden=true;box.append(tip);
+svg.addEventListener('mousemove',e=>{const c=e.target.closest('[data-tip]');if(!c){tip.hidden=true;return}const b=box.getBoundingClientRect();tip.innerHTML=c.dataset.tip;tip.hidden=false;tip.style.left=(e.clientX-b.left+12)+'px';tip.style.top=(e.clientY-b.top+12)+'px'});
+svg.addEventListener('mouseleave',()=>tip.hidden=true);
+if(pending)draw(pending)}catch(e){box.innerHTML='<p class="empty"><b>The map could not load.</b> The rest of this page still works.</p>'}}
+function draw(d){if(!world){pending=d;return}const m=d.map||{pts:[],live:[],ctry:[]};
+const cn={};for(const r of m.ctry)cn[r.k]=r.n;const max=Math.max(1,...Object.values(cn));
+for(const p of gC.children){p.removeAttribute('style');p.classList.remove('hit');const t=p.firstChild;t.textContent=p.__f.properties.name}
+for(const [cc,n] of Object.entries(cn)){const f=feat(cc);if(!f)continue;const p=[...gC.children].find(x=>x.__f===f);if(!p)continue;p.classList.add('hit');p.style.fillOpacity=(0.18+0.72*Math.sqrt(n/max)).toFixed(2);p.dataset.tip='<b>'+E(f.properties.name)+'</b><br>'+n.toLocaleString()+' views';p.firstChild.textContent=f.properties.name+': '+n+' views'}
+gP.innerHTML='';const pm=Math.max(1,...m.pts.map(p=>p.n));
+for(const p of m.pts){const xy=proj([p.lo,p.la]);if(!xy)continue;gP.append(el('circle',{cx:xy[0].toFixed(1),cy:xy[1].toFixed(1),r:(1.5+3.5*Math.sqrt(p.n/pm)).toFixed(1),class:'heat','data-tip':'<b>'+E(p.city||p.country)+'</b>, '+E(p.country)+'<br>'+p.n+' views'}))}
+gL.innerHTML='';const now=new Map();let total=0;
+for(const p of m.live){let xy=p.la!=null?proj([p.lo,p.la]):null;if(!xy){const f=feat(p.country);if(f)xy=path.centroid(f)}if(!xy||isNaN(xy[0]))continue;
+const key=p.la+','+p.lo+','+p.country;now.set(key,p.last);total+=p.n;const fresh=seen.size&&seen.get(key)!==p.last;
+const col=(SITES[p.site]||{}).accent||'#1a73e8',r=(4+3*Math.sqrt(p.n)).toFixed(1),g=el('g',{class:'live'+(fresh?' fresh':''),transform:'translate('+xy[0].toFixed(1)+' '+xy[1].toFixed(1)+')','data-tip':'<b>'+E(p.city||p.country)+'</b>, '+E(p.country)+'<br>'+p.n+' active now · '+E((SITES[p.site]||{}).name||'')});
+g.style.setProperty('--c',col);g.append(el('circle',{r,class:'ring'}),el('circle',{r,class:'ring r2'}),el('circle',{r:(r*0.55).toFixed(1),class:'core'}));gL.append(g)}
+seen=now;leg.innerHTML=total?'<span class="live-dot"></span>'+total+' active now in '+m.live.length+' place'+(m.live.length>1?'s':'')+' · '+Object.keys(cn).length+' countries '+'in this range':Object.keys(cn).length?'No one active in the last 5 minutes · '+Object.keys(cn).length+' countries in this range':'No readers yet in this range'}
+window.tmap=draw;init()})()`;
+
 async function adminTraffic(req, env) {
   const u = new URL(req.url);
   const sites = await allSites(env);
@@ -567,6 +605,7 @@ async function adminTraffic(req, env) {
   return adminShell(env, "/admin/traffic", "Live traffic", "Every reader across all blogs, as they arrive: where they came from, what brought them, what they read. Updates every 5 seconds.",
     `<div class="chips tchips">${siteChips}</div><div class="chips tchips">${rangeChips}<span class="small muted" id="t-upd" aria-live="polite"></span></div>
 <section class="stats">${stat('<span class="live-dot"></span>Active now', '<span id="t-act">0</span>', '<span id="t-act-s"></span>')}${stat(`Views, ${rl}`, '<span id="t-views">0</span>', "bots excluded")}${stat(`Visitors, ${rl}`, '<span id="t-vis">0</span>', '<span id="t-vis-s"></span>')}${stat("Average read time", '<span id="t-dur">n/a</span>', "per page view")}</section>
+<section class="card tmapc"><div class="card-h"><h2><span class="live-dot"></span>Where readers are right now</h2><span class="small muted">blinking dots: active in the last 5 minutes · shading: readers ${rl} by country</span></div><div class="tmap" id="t-map"><p class="empty"><b>Loading the map</b></p></div><div class="tmap-l small muted" id="t-map-l"></div></section>
 <section class="card"><div class="card-h"><h2>Live visitor feed</h2><span class="small muted">newest first, last 60 page views</span></div><ul class="feed tfeed" id="t-feed"><li class="empty"><b>Loading</b></li></ul></section>
 <div class="tgrid">${card("t-src", "Traffic sources", rl)}${card("t-site", "Which blog", rl)}${card("t-refs", "Referring sites", rl)}</div>
 <div class="tgrid">${card("t-kw", "Search keywords", "Bing, Yahoo, DuckDuckGo and campaign terms")}${card("t-utm", "Campaign source / medium", "from utm tags")}${card("t-camp", "Campaigns", "utm_campaign")}</div>
@@ -574,7 +613,7 @@ async function adminTraffic(req, env) {
 <div class="tgrid">${card("t-geo", "Cities and countries", rl)}${card("t-dev", "Devices", rl)}${card("t-os", "Operating systems", rl)}</div>
 <div class="split">${card("t-gn", "Google News searches we rank for", "these are the searches that bring Google News readers")}${card("t-br", "Browsers and apps", rl)}</div>
 <p class="note info">Google hides the exact search words from every website. For Google readers this page shows the Google News searches the story ranks for as "Likely search". Exact Google search terms need Google Search Console, which you can connect once each domain is verified.</p>
-<script type="application/json" id="tsites">${JSON.stringify(siteMap).replace(/</g, "\\u003c")}</script><script type="application/json" id="tlabels">${JSON.stringify(SRC_LABEL)}</script><script>${TRAFFIC_JS}</script>`);
+<script type="application/json" id="tsites">${JSON.stringify(siteMap).replace(/</g, "\\u003c")}</script><script type="application/json" id="tlabels">${JSON.stringify(SRC_LABEL)}</script><script>${TRAFFIC_JS}</script><script src="https://cdn.jsdelivr.net/npm/d3-array@3.2.4/dist/d3-array.min.js"></script><script src="https://cdn.jsdelivr.net/npm/d3-geo@3.1.1/dist/d3-geo.min.js"></script><script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script><script>${MAP_JS}</script>`);
 }
 
 async function adminPreview(req, env, id) {
@@ -682,10 +721,10 @@ async function recordHit(req, env) {
   let refHost = ""; try { refHost = new URL(b.r).host; } catch {}
   const u = b.u || {}, cf = req.cf || {}, ui = uaInfo(ua);
   const src = srcOf(b.r, host);
-  await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country, city, region, tz, org, device, browser, os, kw, ref_url, utm_source, utm_medium, utm_campaign, sid, vid, newv, lang, screen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+  await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country, city, region, tz, org, device, browser, os, kw, ref_url, utm_source, utm_medium, utm_campaign, sid, vid, newv, lang, screen, lat, lon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .bind(s.id, at.slice(0, 10), at, path, src, refHost.slice(0, 120), cf.country || "", clip(cf.city, 60), clip(cf.region, 60), clip(cf.timezone, 40), clip(cf.asOrganization, 80),
       ui.device, ui.browser, ui.os, src === "internal" ? "" : clip(kwOf(b.r) || u.t, 120), src === "internal" ? "" : clip(b.r, 300),
-      clip(u.s, 60), clip(u.m, 60), clip(u.c, 80), clip(b.sid, 24), clip(b.vid, 24), b.nv ? 1 : 0, clip(b.l, 16), Number(b.w) || 0).run();
+      clip(u.s, 60), clip(u.m, 60), clip(u.c, 80), clip(b.sid, 24), clip(b.vid, 24), b.nv ? 1 : 0, clip(b.l, 16), Number(b.w) || 0, coord(cf.latitude, 90), coord(cf.longitude, 180)).run();
   return new Response(null, { status: 204 });
 }
 const BEACON_JS = "(()=>{const U=__U__,S=__S__,g=(t,k)=>{try{let v=t.getItem(k);if(!v){v=Math.random().toString(36).slice(2,12);t.setItem(k,v);return[v,1]}return[v,0]}catch(e){return['',0]}};const[sid]=g(sessionStorage,'ab_s'),[vid,nv]=g(localStorage,'ab_v'),q=new URLSearchParams(location.search),t0=Date.now(),p=location.pathname;let done=0;const b=o=>{try{navigator.sendBeacon(U,JSON.stringify(o))}catch(e){}};b({s:S,p,r:document.referrer,sid,vid,nv,l:navigator.language,w:screen.width,u:{s:q.get('utm_source'),m:q.get('utm_medium'),c:q.get('utm_campaign'),t:q.get('utm_term')}});const end=()=>{if(done)return;done=1;b({s:S,e:1,p,sid,d:(Date.now()-t0)/1000})};addEventListener('pagehide',end);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')end()})})()";
