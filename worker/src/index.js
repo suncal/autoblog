@@ -884,15 +884,19 @@ const rankUrl = (e, q) => {
     : `https://www.bing.com/search?q=${k}&format=rss&cc=US&setlang=en-US`;
 };
 
-async function rankCheck(env, slot = Math.floor(Date.now() / 1800000)) {
-  const at = now(), jobs = [], ctx = {}, postJobs = [];
-  const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+const rankNorm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+// Google News blocks Cloudflare IPs (HTTP 503), so its checks run from the GitHub Actions writer
+// via /api/rank-jobs + /api/ranks; the Worker cron only checks the Bing engines itself.
+const CRON_ENGINES = ["bingnews", "bingweb"];
+
+async function rankJobs(env, engines, limit = RANK_PER_RUN) {
+  const jobs = [], ctx = {}, postJobs = [];
   for (const s of await allSites(env)) {
     if (!s.enabled || !s.base_url) continue; // unmounted sites are noindex, nothing to rank
     const bu = new URL(pubBase(s));
     const posts = await qa(env, "SELECT id,slug,title,qc,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 120", s.id);
     ctx[s.id] = { s, host: bu.host.replace(/^www\./, ""), prefix: (bu.host.replace(/^www\./, "") + bu.pathname).replace(/\/$/, ""),
-      byTitle: Object.fromEntries(posts.map((p) => [norm(p.title), p])), bySlug: Object.fromEntries(posts.map((p) => [p.slug, p])) };
+      byTitle: Object.fromEntries(posts.map((p) => [rankNorm(p.title), p])), bySlug: Object.fromEntries(posts.map((p) => [p.slug, p])) };
     // each article's own search keyword (gate 10 records it in qc), newest articles first
     const seen = new Set();
     for (const p of posts.slice(0, 40)) {
@@ -901,46 +905,59 @@ async function rankCheck(env, slot = Math.floor(Date.now() / 1800000)) {
       if (q && !seen.has(q)) { seen.add(q); postJobs.push([p.published_at || "", s.id, q]); }
     }
     const qs = [...new Set([...parse(s.gnews, []).slice(0, 4), ...parse(s.keywords, [])].map((q) => String(q).trim()).filter(Boolean))].slice(0, 6);
-    for (const q of qs) if (!seen.has(q.toLowerCase())) for (const e of Object.keys(ENGINES)) jobs.push([s.id, q, e]);
+    for (const q of qs) if (!seen.has(q.toLowerCase())) for (const e of engines) jobs.push([s.id, q, e]);
   }
   postJobs.sort((a, b) => (b[0] > a[0] ? 1 : b[0] < a[0] ? -1 : 0));
-  jobs.unshift(...postJobs.flatMap(([, sid, q]) => Object.keys(ENGINES).map((e) => [sid, q, e])));
-  if (!jobs.length) return 0;
+  jobs.unshift(...postJobs.flatMap(([, sid, q]) => engines.map((e) => [sid, q, e])));
+  if (!jobs.length) return { ctx, pick: [] };
   // never-checked jobs first (newest articles lead), then the least recently checked
   const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, MAX(at) at FROM gn_ranks GROUP BY site, query, engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, r.at]));
-  const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, RANK_PER_RUN).map((x) => x[2]);
+  const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, limit).map((x) => x[2]);
+  return { ctx, pick };
+}
+
+function rankMatch(e, c, text) {
+  let found = null;
+  const items = [...String(text).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]).slice(0, 100);
+  items.some((x, i) => {
+    const raw = xtag(x, "title"), title = e === "gnews" ? raw.replace(/\s+-\s+[^-]+$/, "") : raw;
+    let url = "", post = null;
+    if (e === "gnews") {
+      const src = (x.match(/<source url="([^"]+)"/) || [])[1] || "";
+      post = c.byTitle[rankNorm(title)];
+      if (!post && !src.replace(/^https?:\/\/(www\.)?/, "").startsWith(c.host)) return false;
+    } else {
+      url = realUrl(xtag(x, "link"));
+      const bare = url.replace(/^https?:\/\/(www\.)?/, "");
+      if (!bare.startsWith(c.prefix)) return false;
+      post = c.bySlug[bare.slice(c.prefix.length).replace(/^\/|\/.*$/g, "").split(/[?#]/)[0]] || c.byTitle[rankNorm(title)];
+    }
+    if (post && !url) url = `${pubBase(c.s)}/${post.slug}`;
+    found = { position: i + 1, title: (post?.title || title).slice(0, 200), post_id: post?.id ?? null, url: url.slice(0, 300) };
+    return true;
+  });
+  return found;
+}
+
+async function rankSave(env, at, sid, q, e, found) {
+  if (found?.error) {
+    const err = String(found.error).slice(0, 80);
+    return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
+      .bind(sid, at, q, `check failed: ${err}`, e, `error:${err}`).run();
+  }
+  return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
+}
+
+async function rankCheck(env) {
+  const at = now(), { ctx, pick } = await rankJobs(env, CRON_ENGINES);
   for (const [sid, q, e] of pick) {
-    const c = ctx[sid];
-    let found = null;
+    let found;
     try {
       const r = await fetch(rankUrl(e, q), { headers: { "user-agent": "Mozilla/5.0 (compatible; AutoBlog rank check)", accept: "application/rss+xml,text/xml" } });
-      if (!r.ok) { found = { error: `HTTP ${r.status}` }; throw 0; }
-      const items = [...(await r.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]).slice(0, 100);
-      items.some((x, i) => {
-        const raw = xtag(x, "title"), title = e === "gnews" ? raw.replace(/\s+-\s+[^-]+$/, "") : raw;
-        let url = "", post = null;
-        if (e === "gnews") {
-          const src = (x.match(/<source url="([^"]+)"/) || [])[1] || "";
-          post = c.byTitle[norm(title)];
-          if (!post && !src.replace(/^https?:\/\/(www\.)?/, "").startsWith(c.host)) return false;
-        } else {
-          url = realUrl(xtag(x, "link"));
-          const bare = url.replace(/^https?:\/\/(www\.)?/, "");
-          if (!bare.startsWith(c.prefix)) return false;
-          post = c.bySlug[bare.slice(c.prefix.length).replace(/^\/|\/.*$/g, "").split(/[?#]/)[0]] || c.byTitle[norm(title)];
-        }
-        if (post && !url) url = `${pubBase(c.s)}/${post.slug}`;
-        found = { position: i + 1, title: (post?.title || title).slice(0, 200), post_id: post?.id ?? null, url: url.slice(0, 300) };
-        return true;
-      });
-    } catch (err) { if (!found?.error) found = { error: String(err?.message || err || "fetch failed").slice(0, 80) }; }
-    if (found?.error) {
-      await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
-        .bind(sid, at, q, `check failed: ${found.error}`, e, `error:${found.error}`).run();
-      continue;
-    }
-    await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
-      .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
+      found = r.ok ? rankMatch(e, ctx[sid], await r.text()) : { error: `HTTP ${r.status}` };
+    } catch (err) { found = { error: String(err?.message || err || "fetch failed") }; }
+    await rankSave(env, at, sid, q, e, found);
   }
   await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
   await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
@@ -1177,6 +1194,23 @@ async function handle(req, env, ctx) {
       return json({ id: r.meta.last_row_id });
     }
     if (p === "/api/sites") return json(await allSites(env));
+    // Google News rank checks: the Actions writer fetches the RSS (Cloudflare IPs get 503) and posts it back here
+    if (p === "/api/rank-jobs") {
+      const { pick } = await rankJobs(env, ["gnews"], Math.min(60, parseInt(url.searchParams.get("n"), 10) || 30));
+      return json({ jobs: pick.map(([site, query]) => ({ site, query, url: rankUrl("gnews", query) })) });
+    }
+    if (p === "/api/ranks" && m === "POST") {
+      const rows = ((await req.json().catch(() => ({}))).results || []).slice(0, 60), at = now();
+      const { ctx } = await rankJobs(env, [], 0);
+      let n = 0;
+      for (const r of rows) {
+        const c = ctx[r.site], q = String(r.query || "").trim().slice(0, 200);
+        if (!c || !q) continue;
+        await rankSave(env, at, r.site, q, "gnews", r.error ? { error: r.error } : rankMatch("gnews", c, r.xml || ""));
+        n++;
+      }
+      return json({ ok: true, n });
+    }
     if (p === "/api/recent") {
       const site = url.searchParams.get("site");
       const since = new Date(Date.now() - 864e5 * Number(url.searchParams.get("days") || 7)).toISOString();
@@ -1230,7 +1264,7 @@ async function handle(req, env, ctx) {
     if (p === "/admin/rankings/check" && m === "POST") {
       const last = (await q1(env, "SELECT MAX(at) at FROM gn_ranks"))?.at, wait = last ? Math.ceil(60 - (Date.now() - new Date(last)) / 1000) : 0;
       if (wait > 0) return json({ ok: false, wait }, 429);
-      return json({ ok: true, n: (await rankCheck(env, Math.floor(Date.now() / 60000))) || 0 });
+      return json({ ok: true, n: (await rankCheck(env)) || 0 });
     }
     if (p === "/admin/traffic.json") return trafficJson(req, env);
     if (p === "/admin/queue") return html(await adminQueue(req, env));

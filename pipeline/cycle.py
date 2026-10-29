@@ -7,7 +7,7 @@ a clean pass auto-publishes, a pass with warnings lands as pending_review, a fai
   AUTOBLOG_URL=... AUTOBLOG_SECRET=... python3 pipeline/cycle.py [--site bp] [--force] [--dry]
 """
 import argparse, base64, concurrent.futures, datetime as dt, email.utils, html, html.parser, io, json, math, os, re, sys, threading, time
-import urllib.parse, urllib.request
+import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
@@ -1205,6 +1205,26 @@ def run_site(s, args):
     return "attempted, drafts failed QC (see rejected_qc)" if writes else "no story with enough readable source text"
 
 
+def gnews_ranks(n=30):
+    """Google News blocks Cloudflare IPs, so the Worker hands its Google News rank checks to this run:
+    fetch each RSS search here and post the raw XML back; the Worker does the matching and storing."""
+    jobs = api("/api/rank-jobs?n=%d" % n).get("jobs", [])
+    results = []
+    for j in jobs:
+        r = {"site": j["site"], "query": j["query"]}
+        try:
+            r["xml"] = http(j["url"], headers={"Accept": "application/rss+xml,text/xml"}, timeout=15).decode("utf-8", "replace")[:400000]
+        except urllib.error.HTTPError as e:
+            r["error"] = f"HTTP {e.code}"
+        except Exception as e:
+            r["error"] = type(e).__name__
+        results.append(r)
+        time.sleep(1.5)
+    saved = api("/api/ranks", {"results": results}).get("n", 0) if results else 0
+    bad = sum(1 for r in results if "error" in r)
+    return f"Google News ranks: {saved} checked, {bad} failed"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site")
@@ -1240,10 +1260,25 @@ def main():
         real.write(out)
         real.flush()
 
+    def ranks():
+        LOCAL.buf = io.StringIO()
+        try:
+            print("[ranks] " + gnews_ranks())
+        except Exception as e:
+            print(f"[ranks] Google News check failed: {type(e).__name__}: {str(e)[:200]}")
+        out, LOCAL.buf = LOCAL.buf.getvalue(), None
+        real.write(out)
+        real.flush()
+
     sys.stdout = Out()
+    rank_t = None if args.dry else threading.Thread(target=ranks, daemon=True)
+    if rank_t:
+        rank_t.start()
     # sites run side by side: the wait is network and Workers AI, so this cuts Actions minutes roughly by the site count
     with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("SITE_WORKERS", "7"))) as ex:
         list(ex.map(one, sites))
+    if rank_t:
+        rank_t.join(timeout=300)
     sys.stdout = real
 
 
