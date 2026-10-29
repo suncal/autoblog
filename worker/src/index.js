@@ -910,8 +910,8 @@ async function rankJobs(env, engines, limit = RANK_PER_RUN) {
   postJobs.sort((a, b) => (b[0] > a[0] ? 1 : b[0] < a[0] ? -1 : 0));
   jobs.unshift(...postJobs.flatMap(([, sid, q]) => engines.map((e) => [sid, q, e])));
   if (!jobs.length) return { ctx, pick: [] };
-  // never-checked jobs first (newest articles lead), then the least recently checked
-  const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, MAX(at) at FROM gn_ranks GROUP BY site, query, engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, r.at]));
+  // never-checked and last-failed jobs first (newest articles lead), then the least recently checked
+  const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, MAX(at) at, url FROM gn_ranks GROUP BY site, query, engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, String(r.url || "").startsWith("error:") ? "" : r.at]));
   const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, limit).map((x) => x[2]);
   return { ctx, pick };
 }
