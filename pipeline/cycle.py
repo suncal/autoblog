@@ -641,7 +641,7 @@ def polish(s, d):
                 d["title"] = t
         except Exception as e:
             print(f"  headline fix failed: {e}")
-    return vary_openers(s, vary_phrases(s, vary_phrases(s, d)))
+    return vary_openers(s, vary_openers(s, vary_phrases(s, vary_phrases(s, d))))
 
 
 def draft(s, sources, feedback=None):
