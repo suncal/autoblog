@@ -38,6 +38,9 @@ const getSite = (env, id) => env.DB.prepare("SELECT * FROM sites WHERE id=?").bi
 const allSites = async (env) => (await env.DB.prepare("SELECT * FROM sites ORDER BY rowid").all()).results;
 const siteBase = (req, s) => (s.base_url || `${new URL(req.url).origin}/news/${s.id}`).replace(/\/$/, "");
 const indexable = (s) => !!s.base_url;
+// Images and forms live under the public base so they work when the site is mounted on a real domain.
+const imgBase = (req, s) => (s.base_url ? siteBase(req, s) : "");
+const basePath = (s) => new URL(s.base_url).pathname.replace(/\/$/, "");
 
 // ---------- rendering ----------
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
@@ -55,7 +58,7 @@ function header(s, base) {
 function footer(s, base) {
   return `<footer class="sf">© ${new Date().getFullYear()} ${esc(s.name)} · <a href="https://${esc(s.domain)}/">Home</a> · <a href="${esc(base)}/">News</a> · Corrections: ${esc(s.corrections || `corrections@${s.domain}`)} · <a href="${esc(base)}/feed.xml">RSS</a></footer>`;
 }
-const nlForm = (s, cls, h, p) => `<aside class="nl ${cls}" id="${cls ? "" : "brief"}"><b>${esc(h)}</b><p>${esc(p)}</p><form method="post" action="/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email"><button class="btn">Subscribe</button></form></aside>`;
+const nlForm = (s, cls, h, p) => `<aside class="nl ${cls}" id="${cls ? "" : "brief"}"><b>${esc(h)}</b><p>${esc(p)}</p><form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email"><button class="btn">Subscribe</button></form></aside>`;
 
 // Blue Nile affiliate deep link — same params and shape slugs as caratbase/assets/partners.js
 const BN_AFF = "a_aid=o3pbbkxavl0np&utm_source=pap&utm_medium=affiliates";
@@ -113,10 +116,10 @@ function renderArticle(req, s, post, related, opts = {}) {
   }).join("");
   const words = JSON.stringify(sections).split(/\s+/).length;
   const read = Math.max(3, Math.round(words / 230));
-  const img = post.image_id ? `${new URL(req.url).origin}/img/${post.image_id}` : "";
+  const img = post.image_id ? `${s.base_url ? base : new URL(req.url).origin}/img/${post.image_id}` : "";
   const src = sources.map((x, i) => `<li id="src-${i + 1}"><a href="${esc(x.url)}" rel="nofollow noopener" target="_blank">${esc(x.name)}: ${esc(x.title || "")}</a> <span class="muted">· ${esc(fmtET(x.date, { dateStyle: "medium" }))}</span></li>`).join("");
   const log = (d.log || [[pub, "Published."]]).map(([t, x]) => `<li><time datetime="${esc(t)}">${esc(fmtET(t))}</time> ${esc(x)}</li>`).join("");
-  const rel = related.map((r) => `<a class="rel" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="/img/${esc(r.image_id)}" alt="" loading="lazy" width="320" height="180">` : ""}<span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><span class="muted small">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</span></a>`).join("");
+  const rel = related.map((r) => `<a class="rel" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" loading="lazy" width="320" height="180">` : ""}<span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><span class="muted small">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</span></a>`).join("");
   const ld = [{
     "@context": "https://schema.org", "@type": "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
     image: img ? [img] : undefined, datePublished: pub, dateModified: upd, mainEntityOfPage: url,
@@ -138,7 +141,7 @@ function renderArticle(req, s, post, related, opts = {}) {
 <span class="chip">${esc(s.section)}</span><h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
 <div class="by">${by}</div>${shareBar(url, post.title)}
 <p class="disc">Drafted with AI from the sources listed below and reviewed by a human editor before publication. Not financial or professional advice.</p>
-${img ? `<figure><img src="/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">Image: ${esc(s.name)} / AI-generated illustration</span></figcaption></figure>` : ""}
+${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">Image: ${esc(s.name)} / AI-generated illustration</span></figcaption></figure>` : ""}
 <div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
@@ -159,7 +162,7 @@ ${footer(s, base)}`;
 async function renderIndex(req, env, s) {
   const base = siteBase(req, s);
   const rows = (await env.DB.prepare("SELECT id,slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 40").bind(s.id).all()).results;
-  const list = rows.map((r) => `<a class="card-l" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="/img/${r.image_id}" alt="" width="400" height="225" loading="lazy">` : "<span></span>"}<div><span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small">${esc(fmtET(r.published_at))}</span></div></a>`).join("")
+  const list = rows.map((r) => `<a class="card-l" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${r.image_id}" alt="" width="400" height="225" loading="lazy">` : "<span></span>"}<div><span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small">${esc(fmtET(r.published_at))}</span></div></a>`).join("")
     || `<p class="muted">No stories published yet.</p>`;
   const body = `${header(s, base)}<main class="idx"><span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>${list}${nlForm(s, "end", "The Daily Brief", `The day's ${s.beat} in five minutes. Free.`)}</main>${footer(s, base)}`;
   return shell({ s, title: `${s.name} News: ${s.beat}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: `${base}/`, body, noindex: !indexable(s),
@@ -173,8 +176,8 @@ async function renderFeed(req, env, s) {
   return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${esc(s.name)} News</title><link>${esc(base)}/</link><atom:link rel="self" href="${esc(base)}/feed.xml"/><atom:link rel="hub" href="${WEBSUB_HUB}"/><description>${esc(s.beat)}</description>${items}</channel></rss>`, { headers: { "content-type": "application/rss+xml; charset=utf-8" } });
 }
 
-async function renderSitemap(req, env) {
-  const sites = (await allSites(env)).filter(indexable);
+async function renderSitemap(req, env, only) {
+  const sites = (only ? [only] : await allSites(env)).filter(indexable);
   let urls = [];
   for (const s of sites) {
     const base = siteBase(req, s);
@@ -214,7 +217,7 @@ async function distribute(req, env, id) {
   const key = await indexNowKey(env);
   const jobs = [
     ["indexnow", fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ host, key, keyLocation: `${new URL(base).origin}/${key}.txt`, urlList: [url, `${base}/`] }) })],
+      body: JSON.stringify({ host, key, keyLocation: `${base}/${key}.txt`, urlList: [url, `${base}/`] }) })],
     ["websub", fetch(WEBSUB_HUB, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ "hub.mode": "publish", "hub.url": `${base}/feed.xml` }) })],
   ];
@@ -295,9 +298,21 @@ async function adminSubscribers(env) {
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
-  const p = url.pathname;
+  let p = url.pathname;
   const m = req.method;
   const html = (h, status = 200, extra = {}) => new Response(h, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
+
+  // Real domains (base_url like https://leapsdesk.com/news) map onto the internal /news/<id>/ routes.
+  // Admin and the pipeline API answer on workers.dev only.
+  if (!url.hostname.endsWith(".workers.dev")) {
+    const s = (await allSites(env)).find((x) => x.base_url && new URL(x.base_url).host === url.host && (p + "/").startsWith(basePath(x) + "/"));
+    if (!s) return html("Not found", 404);
+    const rest = p.slice(basePath(s).length);
+    if (rest === "") return Response.redirect(`${siteBase(req, s)}/`, 301);
+    if (rest === "/robots.txt") return new Response(`User-agent: *\nAllow: /\nSitemap: ${siteBase(req, s)}/sitemap.xml\nSitemap: ${siteBase(req, s)}/news-sitemap.xml\n`);
+    if (rest === "/sitemap.xml") return renderSitemap(req, env, s);
+    p = /^\/img\/\d+$/.test(rest) || rest === "/subscribe" || /^\/[0-9a-f]{32}\.txt$/.test(rest) ? rest : `/news/${s.id}${rest}`;
+  }
 
   // pipeline API
   if (p.startsWith("/api/")) {
@@ -417,6 +432,7 @@ async function handle(req, env, ctx) {
     if (!s) return html("Not found", 404);
     const rest = (mm[2] || "").replace(/\/$/, "");
     const robots = indexable(s) ? {} : { "x-robots-tag": "noindex" };
+    if (indexable(s) && url.hostname.endsWith(".workers.dev")) return Response.redirect(`${siteBase(req, s)}/${rest}`, 301);
     if (mm[2] === undefined) return Response.redirect(`${url.origin}/news/${s.id}/`, 301);
     if (rest === "") return html(await renderIndex(req, env, s), 200, robots);
     if (rest === "feed.xml") return renderFeed(req, env, s);
