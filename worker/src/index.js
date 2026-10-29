@@ -609,7 +609,7 @@ function emailHtml(s, kind, posts, unsub = "#") {
     const tk = (d.takeaways || []).slice(0, 3).map(noCite);
     const more = `<p style="margin:12px 0 0"><a href="${esc(url)}" style="${F};font-size:14px;font-weight:700;color:${esc(ac)};text-decoration:none">Read the full story →</a></p>`;
     if (lead) return `<tr><td style="padding:0 0 26px">
-${imgSrc(p) ? `<div style="max-height:300px;overflow:hidden;border-radius:8px"><a href="${esc(url)}"><img src="${imgSrc(p)}" width="560" alt="${esc(d.image_alt || p.title)}" style="display:block;width:100%;max-width:560px;height:auto;border:0"></a></div>
+${imgSrc(p) ? `<div style="max-height:316px;overflow:hidden;border-radius:8px"><a href="${esc(url)}"><img src="${imgSrc(p)}" width="560" alt="${esc(d.image_alt || p.title)}" style="display:block;width:100%;max-width:560px;height:auto;border:0"></a></div>
 <p style="${F};font-size:11px;line-height:1.4;color:#888;margin:6px 0 16px">${credit(d)}</p>` : ""}${label}
 <a href="${esc(url)}" style="${SF};font-size:26px;line-height:1.22;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
 <p style="${F};font-size:16px;line-height:1.6;color:#333;margin:10px 0 0">${esc(noCite(p.dek || ""))}</p>

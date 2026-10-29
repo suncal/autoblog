@@ -414,7 +414,7 @@ Return ONLY a JSON object, no markdown fence:
  "takeaways": ["3-4 bullets, each one sentence with a citation"],
  "sections": [{{"h": "heading", "paras": ["paragraph 1 with [n] citations", "paragraph 2", "paragraph 3"]}}, ... 5 sections],
  "table": {{"caption": "...", "headers": ["..."], "rows": [["..."]]}} or null (only if the sources give comparable figures),
- "image_prompt": "a real-world scene a news photographer could shoot: objects, places, buildings or products, light and angle; NO people, faces or hands, no text, no logos",
+ "image_prompt": "a striking magazine-cover photo idea: ONE bold symbolic object, product, machine or building large in the centre, vivid colour, dramatic light, surprising angle; NO people, faces or hands, no text, no logos",
  "image_alt": "short alt text", "caption": "one-line figure caption",
  "pull": "one striking sentence from your own article body, under 30 words, to use as a pull quote",
  "faq": [{{"q": "a question a reader would search for", "a": "2-3 sentence answer with [n] citations"}}, ... 3 items],
@@ -777,28 +777,33 @@ def qc(s, d, sources):
 
 # ---------- images ----------
 PEOPLE = r"\b(person|people|man|men|woman|women|child|children|kid|crowd|worker|workers|employee|executive|ceo|founder|trader|investor|businessman|businesswoman|face|faces|expression|smiling|portrait|hand|hands|someone|team|staff|customer|shopper|user|he|she|his|her|their)\b"
-STYLE = ("Real documentary photograph, shot on a full-frame camera with a 35mm lens, natural light, realistic textures, 16:9. "
+STYLE = ("Award-winning editorial magazine-cover photograph, wide 16:9 frame, one bold hero subject large and centred, filling the middle of the frame, "
+         "tack-sharp focus on the subject with soft background bokeh, dramatic cinematic lighting (golden hour, rim light or moody spotlight), "
+         "rich vivid saturated colour with strong contrast, clean uncluttered composition, shot on a full-frame camera, 50mm, realistic textures. "
          "Empty, deserted, no pedestrians: no humans, no faces, no hands. No text, no letters, no numbers, no logos, no screens showing writing, no watermark.")
 IMG_CHECK = ('Inspect this image for a news article headlined "{t}". Answer ONLY JSON: {{"people": true/false (any human, face, hand or body part), '
              '"cartoon": true/false (illustration, cartoon, 3D render, painting or plastic AI look instead of a real photograph), '
              '"text": true/false (any readable letters, words, numbers or logos), "distorted": true/false (warped, melted or impossible objects), '
-             '"relevance": 1-5 (how well the scene fits the headline), "describe": "one short sentence"}}')
+             '"relevance": 1-5 (how well the scene fits the headline), '
+             '"appeal": 1-5 (how striking and eye-catching it is: bold clear subject, vivid colour, dramatic light; 1 = dull, dark, blurry or cluttered), '
+             '"centered": true/false (the main subject sits clearly in the middle of the frame, not cut off at an edge), "describe": "one short sentence"}}')
 
 
 def scene(d, avoid=""):
     """Art-direct a people-free, photographable scene for the story (objects, places, buildings, products)."""
     msg = (f"Headline: {d.get('title', '')}\nSummary: {d.get('dek', '')}\nWriter's idea: {d.get('image_prompt', '')}\n{avoid}\n\n"
            "Describe ONE real-world scene a news photographer could shoot to illustrate this story, in 25-45 words. "
-           "Prefer a close-up still life of a symbolic object (coins, banknotes, a product, a device, a tool) or an empty interior, "
-           "building or landscape. NO people of any kind, and avoid anything that carries writing: no signs, billboards, screens, "
+           "Make it a striking, scroll-stopping image a magazine would put on its cover: ONE bold, instantly readable hero subject "
+           "(a symbolic object, product, machine, building or landmark) shown large in the centre of the frame, with a surprising "
+           "angle or visual metaphor, dramatic light and vivid colour. Never a dull, dim or generic office, desk or diner scene. NO people of any kind, and avoid anything that carries writing: no signs, billboards, screens, "
            "documents, newspapers, charts or packaging. "
-           "Be concrete about the subject, setting, light and camera angle. Return only the description.")
+           "Be concrete about the subject, its colours, the light and the camera angle. Return only the description.")
     try:
         t = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 120, "temperature": 0.7}, timeout=60)["text"]
     except Exception:
         t = ""
     t = re.sub(PEOPLE, "", t.strip().strip('"'), flags=re.I)
-    return re.sub(r"\s{2,}", " ", t) or "A quiet modern office desk with a closed laptop and coffee cup by a window at dawn"
+    return re.sub(r"\s{2,}", " ", t) or "A towering stack of gleaming gold coins in the centre of the frame, lit by a dramatic golden spotlight against a deep blue background"
 
 
 def check_image(d, b64):
@@ -813,6 +818,10 @@ def check_image(d, b64):
     rel = int(v.get("relevance") or 0)
     if rel < 2:
         soft.append(f"off-topic ({rel}/5)")
+    if int(v.get("appeal") or 0) and int(v.get("appeal") or 0) < 3:
+        soft.append(f"dull ({v.get('appeal')}/5)")
+    if v.get("centered") is False:
+        soft.append("subject off-centre")
     return hard, soft, v
 
 
@@ -916,7 +925,7 @@ def make_image(s, d, tries=3):
         hard, soft, v = check_image(d, r["image"])
         why = hard + soft
         print(f"  image try {n}: {'pass' if not why else 'reject ' + ', '.join(why)} | {v.get('describe', '')[:90]}")
-        rank = (not hard, not soft, int(v.get("relevance") or 0))
+        rank = (not hard, not soft, int(v.get("appeal") or 0) + int(v.get("relevance") or 0))
         if best is None or rank > best[0]:
             best = (rank, r["image"], why, v, prompt, "fail" if hard else "warn" if soft else "pass")
         if not why:
@@ -925,7 +934,7 @@ def make_image(s, d, tries=3):
     if not best:
         raise RuntimeError(f"image generation failed {tries} times")
     _, b64, why, v, prompt, status = best
-    raw = base64.b64decode(b64)
+    raw = crop_wide(base64.b64decode(b64), top=0.5)  # centred 16:9 so the email frame shows the whole subject
     iid = api("/api/images", raw=raw, ctype="image/jpeg")["id"]
     d["image_prompt"], d["image_check"] = prompt, {"tries": n, "problems": why, **v}
     return iid, len(raw), n, why, v, status
