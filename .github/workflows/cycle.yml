@@ -1,7 +1,7 @@
 name: AutoBlog cycle
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       site:

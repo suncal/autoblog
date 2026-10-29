@@ -179,7 +179,7 @@ def cluster(items, recent):
             continue
         wires = sum(bool(WIRES.search(i["publisher"] + " " + i["url"])) for i in c["items"])
         age_h = (NOW - max(i["date"] for i in c["items"])).total_seconds() / 3600
-        c["score"] = round(len(pubs) * 2 + len(c["items"]) * 0.5 + min(wires, 3) * 1.5 - age_h * 0.05, 2)
+        c["score"] = round(len(pubs) * 2 + len(c["items"]) * 0.5 + min(wires, 3) * 1.5 - age_h * 0.4, 2)  # fresher wins: a 5h-old story loses 2 points
         c["pubs"] = pubs
         out.append(c)
     return sorted(out, key=lambda c: c["score"], reverse=True)
@@ -908,10 +908,8 @@ def slugify(t):
 
 
 def due(s, today, force):
-    et = NOW.astimezone(ET_TZ)
-    hours = et.hour + et.minute / 60
-    allowed = min(int(s["ppd"]), math.ceil(int(s["ppd"]) * max(hours, 0.01) / 24))
-    return (int(s["ppd"]) - today) if force else (allowed - today)
+    # news as it comes: write whenever a new story breaks; ppd is only a daily safety ceiling
+    return int(s["ppd"]) - today
 
 
 def run_site(s, args):
