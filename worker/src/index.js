@@ -820,6 +820,7 @@ async function queueWelcome(env, s, email) {
   const latest = await qa(env, "SELECT id FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 3", s.id);
   await env.DB.prepare("INSERT INTO campaigns (site, kind, to_email, subject, post_ids, status, created_at) VALUES (?,?,?,?,?,?,?)")
     .bind(s.id, "welcome", email, `Welcome to the ${s.name} Brief`, JSON.stringify(latest.map((r) => r.id)), "held", now()).run();
+  await sendHeld(env, "welcome");
 }
 async function queueBrief(env, id) {
   const p = await q1(env, "SELECT id, site, title FROM posts WHERE id=? AND status='published'", id);
@@ -835,28 +836,61 @@ async function queueBrief(env, id) {
       .bind(p.site, "brief", "", p.title, JSON.stringify([p.id]), "held", now()).run();
   }
 }
-const senderReady = (env, s) => !!(env.RESEND_API_KEY && s.from_email && s.postal_address);
+const senderReady = (env, s) => !!(env.EMAIL && s.from_email && s.postal_address);
+// Daily brief goes out at 21:00 UTC (5pm ET); welcomes go out the moment someone subscribes.
+const BRIEF_HOUR_UTC = 21;
+
+function emailText(s, kind, posts, unsub) {
+  const base = pubBase(s);
+  const head = kind === "welcome" ? `Welcome to the ${s.name} Brief. Here are the latest stories.` : `${s.name} Brief`;
+  const body = posts.map((p) => `${noCite(p.title)}\n${p.dek ? noCite(p.dek) + "\n" : ""}${base}/${p.slug}`).join("\n\n");
+  return `${head}\n\n${body}\n\n--\n${s.name}: ${base}/\nUnsubscribe: ${unsub}\n${s.postal_address || ""}\n`;
+}
 
 async function sendCampaign(env, c) {
   const s = await getSite(env, c.site);
-  if (!senderReady(env, s)) return "Sending is not connected for this site. Add RESEND_API_KEY and set from_email and postal_address in Site settings.";
+  if (!senderReady(env, s)) return "Sending is not connected for this site. Set from_email (a mailflare address on a sending-enabled domain) and postal_address in Site settings.";
   const posts = await emailPosts(env, parse(c.post_ids, []));
+  if (!posts.length) return "No published stories in this email.";
   const subs = c.kind === "welcome"
     ? await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND email=? AND COALESCE(status,'active')='active'", c.site, c.to_email)
     : await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND COALESCE(status,'active')='active'", c.site);
   if (!subs.length) return "No active recipients.";
-  let sent = 0;
-  for (let i = 0; i < subs.length; i += 100) {
-    const batch = await Promise.all(subs.slice(i, i + 100).map(async (r) => {
-      const u = await unsubUrl(env, r.id);
-      return { from: `${s.name} <${s.from_email}>`, to: [r.email], subject: c.subject, html: emailHtml(s, c.kind, posts, u), headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } };
-    }));
-    const res = await fetch("https://api.resend.com/emails/batch", { method: "POST", headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" }, body: JSON.stringify(batch) });
-    if (!res.ok) return `Provider error ${res.status}: ${(await res.text()).slice(0, 200)}`;
-    sent += batch.length;
+  // Claim the campaign first so an overlapping cron run or a double click cannot send it twice.
+  const claim = await env.DB.prepare("UPDATE campaigns SET status='sending' WHERE id=? AND status='held'").bind(c.id).run();
+  if (!claim.meta?.changes) return "Already sending.";
+  let sent = 0, err = "";
+  for (const r of subs) {
+    const u = await unsubUrl(env, r.id);
+    try {
+      await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: r.email, subject: c.subject, html: emailHtml(s, c.kind, posts, u), text: emailText(s, c.kind, posts, u),
+        headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+      sent++;
+    } catch (e) { err = String(e?.message || e).slice(0, 200); }
   }
+  if (!sent) { await env.DB.prepare("UPDATE campaigns SET status='held' WHERE id=?").bind(c.id).run(); return `Send failed: ${err}`; }
   await env.DB.prepare("UPDATE campaigns SET status='sent', sent_at=?, sent_count=? WHERE id=?").bind(now(), sent, c.id).run();
-  return "";
+  return err ? `Sent to ${sent}; some failed: ${err}` : "";
+}
+
+// Sends every held campaign of a kind whose site is connected. Briefs only go once their day is over or the brief hour has passed.
+async function sendHeld(env, kind) {
+  const rows = await qa(env, "SELECT * FROM campaigns WHERE status='held' AND kind=? ORDER BY id", kind);
+  for (const c of rows) {
+    if (kind === "brief" && c.created_at.slice(0, 10) === dayISO() && new Date().getUTCHours() < BRIEF_HOUR_UTC) continue;
+    const s = await getSite(env, c.site);
+    if (!senderReady(env, s)) continue;
+    const msg = await sendCampaign(env, c);
+    if (msg === "No active recipients." || msg === "No published stories in this email.") await env.DB.prepare("UPDATE campaigns SET status='discarded' WHERE id=? AND status='held'").bind(c.id).run();
+  }
+}
+
+// GitHub's own schedule never fires on this repo, so the Worker cron kicks the newsroom cycle at the top of each hour.
+async function dispatchCycle(env) {
+  if (!env.GH_DISPATCH_TOKEN || new Date().getUTCMinutes() >= 15) return;
+  await fetch("https://api.github.com/repos/suncal/autoblog/actions/workflows/cycle.yml/dispatches", {
+    method: "POST", headers: { authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "autoblog-worker", "content-type": "application/json" },
+    body: JSON.stringify({ ref: "main" }) });
 }
 
 async function adminEmails(req, env) {
@@ -867,9 +901,7 @@ async function adminEmails(req, env) {
   const rows = await qa(env, "SELECT * FROM campaigns WHERE status=? ORDER BY id DESC LIMIT 150", status);
   const chips = [["held", "Waiting to send"], ["sent", "Sent"], ["discarded", "Discarded"]].map(([t, l]) => `<a class="chip" href="/admin/emails?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
   const ready = sites.filter((s) => senderReady(env, s));
-  const note = env.RESEND_API_KEY
-    ? (ready.length === sites.length ? "" : `<p class="note info">Sending is ready for ${ready.length ? ready.map((s) => esc(s.name)).join(", ") : "no sites yet"}. Each site needs a verified from_email and a postal_address in Site settings.</p>`)
-    : '<p class="note info"><b>Connect a provider to send.</b> Welcome emails and daily briefs are built and held here automatically. To send them, add a Resend API key as the RESEND_API_KEY Worker secret, verify each sending domain, and set from_email and postal_address per site. Nothing sends without your click.</p>';
+  const note = `<p class="note info"><b>Sending automatically</b> through Cloudflare Email (mailflare) for ${ready.length ? ready.map((s) => esc(s.name)).join(", ") : "no sites yet"}. Welcome emails go out the moment someone subscribes; each day's brief goes out at 5pm ET.${ready.length === sites.length ? "" : " Other sites wait here until they have a from_email on a sending-enabled mailflare domain and a postal_address."}</p>`;
   const list = rows.map((c) => { const s = byId[c.site] || { name: c.site, accent: "#888" }; const n = parse(c.post_ids, []).length; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · <span class="tag ${c.kind === "welcome" ? "ok" : "warn"}">${c.kind === "welcome" ? "Welcome" : "Daily brief"}</span> · ${esc(ago(c.created_at))}${c.sent_at ? ` · sent to ${fmtN(c.sent_count)}` : ""}</div>
 <a class="t" href="/admin/emails/${c.id}">${esc(c.subject)}</a><p class="d">${c.kind === "welcome" ? `To ${esc(c.to_email)}` : "To all active subscribers"} · ${n} ${n === 1 ? "story" : "stories"}</p></div><div class="acts"><a class="b sec sm" href="/admin/emails/${c.id}">Preview</a></div></li>`; }).join("");
   return adminShell(env, "/admin/emails", "Emails", "A welcome email for every new subscriber, and one curated brief per site per day as stories are approved.",
@@ -885,7 +917,7 @@ async function adminEmail(req, env, id, msg = "") {
   const ready = senderReady(env, s);
   const acts = c.status === "held" ? `<div class="acts"><form class="il" method="post" action="/admin/emails/${c.id}/discard"><button class="b sec">Discard</button></form><form class="il" method="post" action="/admin/emails/${c.id}/send"><button class="b pri"${ready ? "" : " disabled"} title="${ready ? "" : "Connect a provider to send"}">Send to ${fmtN(recips)}</button></form></div>` : "";
   return adminShell(env, "/admin/emails", c.subject, `${esc(s.name)} · ${c.kind === "welcome" ? `welcome email to ${esc(c.to_email)}` : "daily brief"} · ${esc(c.status)}${c.sent_at ? ` ${esc(fmtET(c.sent_at))} to ${fmtN(c.sent_count)}` : ""}`,
-    `${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}${ready || c.status !== "held" ? "" : '<p class="note info">Connect a provider to send: RESEND_API_KEY secret plus from_email and postal_address for this site.</p>'}
+    `${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}${ready || c.status !== "held" ? "" : '<p class="note info">This site cannot send yet: it needs a from_email on a sending-enabled mailflare domain and a postal_address.</p>'}
 <section class="card"><div class="card-h"><h2>Preview</h2><span class="small muted">${posts.length} ${posts.length === 1 ? "story" : "stories"}</span></div><iframe class="mailpv" title="Email preview" sandbox="" srcdoc="${esc(emailHtml(s, c.kind, posts))}"></iframe></section>`, "", acts);
 }
 
@@ -1122,5 +1154,9 @@ export default {
     try { return await handle(req, env, ctx); }
     catch (e) { return json({ error: String(e?.message || e) }, 500); }
   },
-  async scheduled(ev, env, ctx) { ctx.waitUntil(rankCheck(env)); },
+  async scheduled(ev, env, ctx) {
+    ctx.waitUntil(rankCheck(env));
+    ctx.waitUntil(dispatchCycle(env).catch(() => {}));
+    ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
+  },
 };

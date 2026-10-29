@@ -18,8 +18,13 @@ type = "Text"
 globs = ["**/*.css"]
 fallthrough = true
 
-# Secrets (wrangler secret put): RUN_SECRET, ADMIN_PIN
+# Secrets (wrangler secret put): RUN_SECRET, ADMIN_PIN, GH_DISPATCH_TOKEN (fine-grained, actions:write on suncal/autoblog)
 
-# Google News position check every 30 minutes (rankCheck)
+# Every 30 min: Google News rank check, held-email sends; at :00 it also dispatches the GitHub newsroom cycle
 [triggers]
 crons = ["*/30 * * * *"]
+
+# Cloudflare Email Service (same sending domains mailflare uses). Subscriber emails send through this.
+[[send_email]]
+name = "EMAIL"
+remote = true

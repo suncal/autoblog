@@ -1004,9 +1004,10 @@ def run_site(s, args):
         tries = 1
         fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
         words1 = len(body_text(d).split())
-        if fails:
+        # up to two rewrites, each fed only the problems still left
+        while fails and tries < 3:
             # a stub draft anchors the model if fed back, so rewrite those from scratch
-            fb = None if words1 < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
+            fb = None if len(body_text(d).split()) < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
             try:
                 d2, usage = draft(s, sources, fb)
                 d2 = keyword_lead(d2, dem)
@@ -1014,9 +1015,10 @@ def run_site(s, args):
                 print(f"  redraft failed: {type(e).__name__}")
                 d2 = d
             g2 = qc(s, d2, sources)
-            tries = 2
+            tries += 1
             if sum(x["pass"] for x in g2) >= sum(x["pass"] for x in gates):
                 d, gates = d2, g2
+            fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
         ok = all(x["pass"] for x in gates)
         image_id = None
         if ok:
