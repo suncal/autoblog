@@ -1070,8 +1070,9 @@ function rankMatch(e, c, text) {
     let url = "", post = null;
     if (e === "gnews") {
       const src = (x.match(/<source url="([^"]+)"/) || [])[1] || "";
+      // only our own publisher counts: other outlets often run the identical headline (TradingView, Yahoo)
+      if (!src.replace(/^https?:\/\/(www\.)?/, "").startsWith(c.host)) return false;
       post = c.byTitle[rankNorm(title)];
-      if (!post && !src.replace(/^https?:\/\/(www\.)?/, "").startsWith(c.host)) return false;
     } else {
       url = realUrl(xtag(x, "link"));
       const bare = url.replace(/^https?:\/\/(www\.)?/, "");
