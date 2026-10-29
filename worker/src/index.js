@@ -145,11 +145,49 @@ const DESKS = {
 };
 // The headline decides first; tags only break a tie when the headline matches no specific desk.
 const deskFor = (s, post, d) => { const l = DESKS[s.id]; if (!l) return ""; const pick = (t) => l.slice(0, -1).find(([, re]) => re.test(t)); return (pick(post.title) || pick((d.tags || []).join(" ")) || l[l.length - 1])[0]; };
+// Topic hubs at /topic/<tag>, built from each story's tags. A hub joins the sitemap and gets linked from stories
+// only once it holds TOPIC_MIN stories, so thin one-story pages stay out of search.
+const TOPIC_MIN = 3;
+const tagSlug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const tagName = (t) => String(t).replace(/\betfs\b/gi, "ETFs").replace(/\b[a-z]+\b/gi, (w) => (w.length <= 3 && w !== "and" && w !== "the" ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)));
+async function topicRows(env, s) {
+  return (await env.DB.prepare("SELECT p.slug,p.title,p.dek,p.image_id,p.published_at,p.updated_at,j.value AS tag FROM posts p, json_each(p.data,'$.tags') j WHERE p.site=? AND p.status='published' AND json_valid(p.data) ORDER BY p.published_at DESC LIMIT 3000").bind(s.id).all()).results;
+}
+// slug -> { name, rows } for every tag on the site, most-used first
+async function topicMap(env, s) {
+  const m = new Map();
+  for (const r of await topicRows(env, s)) {
+    const k = tagSlug(r.tag); if (!k) continue;
+    const e = m.get(k) || { name: tagName(r.tag), rows: [] };
+    if (!e.rows.some((x) => x.slug === r.slug)) e.rows.push(r);
+    m.set(k, e);
+  }
+  return new Map([...m].sort((a, b) => b[1].rows.length - a[1].rows.length));
+}
+const hubs = (m) => [...m].filter(([, e]) => e.rows.length >= TOPIC_MIN);
+const itemList = (base, rows) => ({ "@type": "ItemList", itemListElement: rows.slice(0, 30).map((r, i) => ({ "@type": "ListItem", position: i + 1, url: `${base}/${r.slug}`, name: r.title })) });
+const collectionLd = (s, base, url, name, desc, rows) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "CollectionPage", name, description: desc, url, isPartOf: { "@type": "WebSite", name: `${s.name} News`, url: `${base}/` }, mainEntity: itemList(base, rows) }).replace(/</g, "\\u003c")}</script>`;
+const topicLinks = (base, list) => list.length ? `<nav class="tagrow" aria-label="Topics"><b>Topics</b>${list.map(([k, e]) => `<a href="${esc(base)}/topic/${esc(k)}">${esc(e.name)}</a>`).join("")}</nav>` : "";
+// Lead card plus a tile grid; shared by desk and topic pages.
+function storyList(req, s, base, rows, name) {
+  const [lead, ...rest] = rows;
+  const tile = (r) => `<a href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" width="400" height="225" loading="lazy">` : '<span class="ph"></span>'}<b>${esc(r.title)}</b><time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></a>`;
+  return lead ? `${card(req, s, base, lead, true)}${rest.length ? `<section class="cd-row"><h2 class="kick">More ${esc(name)}</h2><div class="cd-g">${rest.map(tile).join("")}</div></section>` : ""}` : `<p class="muted">No ${esc(name)} stories yet. New ones appear here as soon as they're published. <a href="${esc(base)}/">See the latest news</a></p>`;
+}
+async function topicPage(req, env, s, base, slug) {
+  const e = (await topicMap(env, s)).get(slug);
+  if (!e) return null;
+  const desc = `Every ${s.name} News story about ${e.name}, newest first, each sourced from at least three independent publishers.`;
+  const body = `${header(s, base)}<main class="idx desk" id="main"><nav class="crumb" aria-label="Breadcrumb"><a href="${esc(base)}/">News</a> › <span>Topics</span></nav><span class="eyebrow">Topic</span><h1>${esc(e.name)}</h1><p class="dek">${esc(desc)}</p>${storyList(req, s, base, e.rows.slice(0, 60), e.name)}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}`;
+  return { name: e.name, desc, body, rows: e.rows, thin: e.rows.length < TOPIC_MIN };
+}
+const editorLd = (s, base) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "ProfilePage", url: `${base}/editor`, mainEntity: { "@type": "Person", name: s.editor, url: `${base}/editor`, description: `Pen name of the independent editor who runs ${s.name} News.`, jobTitle: "Editor", knowsAbout: s.beat, worksFor: { "@type": "NewsMediaOrganization", name: s.name, url: `https://${s.domain}/` } } }).replace(/</g, "\\u003c")}</script>`;
 // Pen names are disclosed as pen names of the one editor who runs every site; this list makes the link explicit on each About page.
 async function editorPage(req, env, s, base) {
   const others = (await allSites(env)).filter((x) => x.id !== s.id && x.enabled && x.editor);
   const desks = (DESKS[s.id] || []).map(([n]) => n);
   const mail = s.corrections || `corrections@${s.domain}`;
+  const recent = (await env.DB.prepare("SELECT slug,title,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 20").bind(s.id).all()).results;
   const sib = others.length ? `<p>The same editor also runs ${others.map((x) => `${esc(x.name)} News${x.editor === s.editor ? " under this same pen name" : ` as ${esc(x.editor)}`}`).join(", ").replace(/, ([^,]*)$/, " and $1")}. These are pen names for one person, not a staff of different writers.</p>` : "";
   return `${header(s, base)}<main class="idx ct"><span class="eyebrow">About the editor</span><h1>${esc(s.editor)}</h1><p class="dek">${esc(s.editor)} is the pen name of the independent editor who runs ${esc(s.name)} News.</p>
 <div class="method"><p>${esc(s.name)} News is run by one person. Stories are drafted with AI assistance from at least three independent publishers, then checked by automated accuracy, originality and readability gates. The editor reviews every story that a gate flags before it runs. Every figure links to the source it came from.</p>
@@ -157,6 +195,8 @@ ${sib}
 ${desks.length ? `<p>Stories are filed under ${desks.length} desks: ${desks.map(esc).join(", ").replace(/, ([^,]*)$/, " and $1")}. The desks are topic sections, not separate teams.</p>` : ""}
 <p>A pen name keeps the focus on the reporting and the sources rather than the person. There's no photo here because a stock or AI-made face would misrepresent who edits this site.</p>
 <p>Spotted an error, or want to reach the editor? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. Corrections are made openly and noted in the story's update log.</p></div>
+${desks.length ? `<nav class="tagrow" aria-label="Desks"><b>Desks</b>${desks.map((n) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a>`).join("")}</nav>` : ""}${topicLinks(base, hubs(await topicMap(env, s)).slice(0, 16))}
+${recent.length ? `<section class="cd-row"><h2 class="kick">Recent stories edited by ${esc(s.editor)}</h2><ol class="edlist">${recent.map((r) => `<li><a href="${esc(base)}/${esc(r.slug)}">${esc(r.title)}</a> <time class="muted small" datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</time></li>`).join("")}</ol></section>` : ""}
 <p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}`;
 }
 // Section, About and legal pages. Every desk in DESKS gets its own page at /<desk-slug>.
@@ -168,10 +208,9 @@ const DESK_DEK = {
 async function deskPage(req, env, s, base, name) {
   const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => deskFor(s, r, {}) === name).slice(0, 60);
   const dek = (DESK_DEK[s.id] || {})[name] || `The latest ${name} stories from ${s.name} News.`;
-  const [lead, ...rest] = rows;
-  const tile = (r) => `<a href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" width="400" height="225" loading="lazy">` : '<span class="ph"></span>'}<b>${esc(r.title)}</b><time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></a>`;
-  const list = lead ? `${card(req, s, base, lead, true)}${rest.length ? `<section class="cd-row"><h2 class="kick">More ${esc(name)}</h2><div class="cd-g">${rest.map(tile).join("")}</div></section>` : ""}` : `<p class="muted">No ${esc(name)} stories yet. New ones appear here as soon as they're published. <a href="${esc(base)}/">See the latest news</a></p>`;
-  return `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}`;
+  const list = storyList(req, s, base, rows, name);
+  const head = collectionLd(s, base, `${base}/${deskSlug(name)}`, `${name} news`, dek, rows);
+  return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
 }
 function aboutPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
@@ -386,6 +425,7 @@ ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
 ${faqHtml}
+${topicLinks(base, opts.topics || [])}
 <details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 <div class="srcs"><b>Sources</b><ol>${src}</ol></div>
@@ -454,6 +494,9 @@ async function renderSitemap(req, env, only) {
   for (const s of sites) {
     const base = siteBase(req, s);
     urls.push(`<url><loc>${esc(base)}/</loc></url>`);
+    if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
+    for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
+    for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
     const rows = (await env.DB.prepare("SELECT slug,updated_at,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 1000").bind(s.id).all()).results;
     urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><lastmod>${esc(w3cDate(r.updated_at || r.published_at))}</lastmod></url>`));
   }
@@ -1540,11 +1583,17 @@ async function handle(req, env, ctx) {
     }
     if (rest === "feed.xml") return renderFeed(req, env, s);
     if (rest === "favicon.svg" || rest === "favicon.ico") return new Response(favicon(s), { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
-    if (rest === "editor" && s.editor) return html(shell({ s, title: `About the editor, ${s.editor} | ${s.name}`, desc: `${s.editor} is the pen name of the independent editor who runs ${s.name} News.`, body: await editorPage(req, env, s, siteBase(req, s)) }), 200, robots);
+    if (rest === "editor" && s.editor) return html(shell({ s, title: `About the editor, ${s.editor} | ${s.name}`, desc: `${s.editor} is the pen name of the independent editor who runs ${s.name} News.`, canonical: `${siteBase(req, s)}/editor`, head: editorLd(s, siteBase(req, s)), body: await editorPage(req, env, s, siteBase(req, s)), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    const tm = rest.match(/^topic\/([a-z0-9-]+)$/);
+    if (tm) {
+      const base = siteBase(req, s), tp = await topicPage(req, env, s, base, tm[1]);
+      if (!tp) return html(shell({ s, title: "Topic not found", body: `${header(s, base)}<main class="idx"><h1>Topic not found</h1><p><a href="${esc(base)}/">See the latest news</a></p></main>`, noindex: true }), 404);
+      return html(shell({ s, title: `${tp.name} news | ${s.name}`, desc: tp.desc, canonical: `${base}/topic/${tm[1]}`, head: collectionLd(s, base, `${base}/topic/${tm[1]}`, `${tp.name} news`, tp.desc, tp.rows), body: tp.body, noindex: !indexable(s) || tp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    }
     const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const desk = deskByslug(s, rest);
-    if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, body: await deskPage(req, env, s, base, desk[0]), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, ...(await deskPage(req, env, s, base, desk[0])), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "advertise") { const base = siteBase(req, s); return html(shell({ s, title: `Advertise with ${s.name}`, desc: `Display, sponsored content and newsletter advertising on ${s.name}.`, canonical: `${base}/advertise`, body: await advertisePage(s, base, env), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "contribute") {
       const base = siteBase(req, s);
@@ -1563,7 +1612,9 @@ async function handle(req, env, ctx) {
     if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
     const related = (await env.DB.prepare("SELECT slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 3").bind(s.id, post.id).all()).results;
     const next = await env.DB.prepare("SELECT slug,title FROM posts WHERE site=? AND status='published' AND published_at<? ORDER BY published_at DESC LIMIT 1").bind(s.id, post.published_at).first();
-    return html(renderArticle(req, s, post, related, { next }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    const tmap = await topicMap(env, s), ptags = (() => { try { return JSON.parse(post.data).tags || []; } catch { return []; } })();
+    const topics = [...new Set(ptags.map(tagSlug))].filter((k) => (tmap.get(k)?.rows.length || 0) >= TOPIC_MIN).map((k) => [k, tmap.get(k)]);
+    return html(renderArticle(req, s, post, related, { next, topics }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
   }
   if (p === "/") {
     const sites = await allSites(env);
