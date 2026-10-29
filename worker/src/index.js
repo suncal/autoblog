@@ -59,13 +59,15 @@ function shell({ s, title, desc, canonical, body, head = "", noindex }) {
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${head}</head>
-<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
+<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
 }
 
 // Per-site homepage layout. "cd" = dark markets layout with a live price ticker.
-const LAYOUT = { cr: "cd" };
+const LAYOUT = { cr: "cd", ld: "cd", ps: "cd" };
 // Brand marks. cr: a violet tile holding an open "C" ring around a block (the coin and the chain), legible at 16px.
 const MARK = {
+  ld: { word: "<b>Leaps<span>Desk</span></b>", svg: (id) => `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0a526"/><stop offset="1" stop-color="#7a5306"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#${id})"/><path d="M7 22.5 13 16.5 17 19.5 25 10.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.6 10.2H25.4V16" fill="none" stroke="#fff3d6" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` },
+  ps: { word: "<b>Pay<span>Sums</span></b>", svg: (id) => `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--ac)"/><stop offset="1" stop-color="#0b2a22"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#${id})"/><rect x="8" y="17" width="4" height="7" rx="1" fill="#fff"/><rect x="14" y="13" width="4" height="11" rx="1" fill="#fff"/><rect x="20" y="8" width="4" height="16" rx="1" fill="#fff"/></svg>` },
   cr: { word: "<b>Crypto<span>Borne</span></b>", svg: (id) => `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#4c1d95"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#${id})"/><path d="M22.4 9.6A9 9 0 1 0 22.4 22.4" fill="none" stroke="#fff" stroke-width="4.2"/><path d="M16 11.6 20.4 16 16 20.4 11.6 16Z" fill="#ddd6fe"/></svg>` },
 };
 const markSvg = (s, id = "mk") => MARK[s.id]?.svg(id) || `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="${esc(s.accent || "#1d5bd6")}"/><text x="16" y="22.5" text-anchor="middle" font-family="Georgia,serif" font-size="19" font-weight="700" fill="#fff">${esc(s.name.charAt(0))}</text></svg>`;
@@ -74,7 +76,17 @@ const logoInner = (s) => `${markSvg(s, `mk${Math.random().toString(36).slice(2, 
 // Live coin prices straight from CoinGecko's free API in the reader's browser; the strip stays hidden if the fetch fails.
 const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const C=[['BTC','bitcoin'],['ETH','ethereum'],['XRP','ripple'],['BNB','binancecoin'],['SOL','solana'],['DOGE','dogecoin'],['ADA','cardano'],['AVAX','avalanche-2'],['LINK','chainlink'],['SUI','sui'],['XLM','stellar'],['HBAR','hedera-hashgraph'],['BCH','bitcoin-cash'],['LTC','litecoin'],['DOT','polkadot'],['SHIB','shiba-inu'],['UNI','uniswap'],['PEPE','pepe'],['AAVE','aave'],['NEAR','near'],['APT','aptos'],['ETC','ethereum-classic'],['POL','polygon-ecosystem-token'],['ATOM','cosmos'],['ARB','arbitrum'],['OP','optimism'],['FIL','filecoin']];const S={},E={};let built=false;const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n>=.01?n.toFixed(4):n.toPrecision(3);function build(){const cell=s=>'<span data-s=\"'+s+'\"><b>'+s+'</b><em>$—</em><i>—</i></span>';const h=C.map(c=>cell(c[0])).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(C.length*3.2)+'s';r.querySelectorAll('span[data-s]').forEach(e=>(E[e.dataset.s]=E[e.dataset.s]||[]).push(e));built=true;t.hidden=false}function paint(s){const d=S[s];if(!d||!E[s])return;const c=d.o?(d.p-d.o)/d.o*100:d.c||0;const dir=d.last==null?0:d.p>d.last?1:d.p<d.last?-1:0;E[s].forEach(e=>{e.querySelector('em').textContent='$'+f(d.p);const i=e.querySelector('i');i.className=c<0?'dn':'up';i.textContent=(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%';if(dir){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(dir>0?'fu':'fd')}});d.last=d.p}async function seed(){try{const j=await(await fetch('https://api.coingecko.com/api/v3/simple/price?ids='+C.map(c=>c[1]).join(',')+'&vs_currencies=usd&include_24hr_change=true')).json();C.forEach(([s,k])=>{const v=j[k];if(!v||!v.usd)return;const d=S[s]||(S[s]={});if(d.ws&&Date.now()-d.ws<120000)return;d.p=v.usd;d.c=v.usd_24h_change;d.o=0;paint(s)})}catch(_){}}const q={};let w,back=1000;function live(){try{w=new WebSocket('wss://ws-feed.exchange.coinbase.com')}catch(_){return}w.onopen=()=>{back=1000;w.send(JSON.stringify({type:'subscribe',product_ids:C.map(c=>c[0]+'-USD'),channels:['ticker']}))};w.onmessage=m=>{let x;try{x=JSON.parse(m.data)}catch(_){return}if(x.type!=='ticker'||!x.price)return;q[x.product_id.split('-')[0]]=x};w.onclose=()=>{setTimeout(live,back);back=Math.min(back*2,30000)}}setInterval(()=>{for(const s in q){const x=q[s];delete q[s];const d=S[s]||(S[s]={});d.p=+x.price;d.o=+x.open_24h;d.ws=Date.now();paint(s)}},600);build();const rr=()=>{document.querySelectorAll('.cd-rr [data-s],.lv[data-s]').forEach(e=>{(E[e.dataset.s]=E[e.dataset.s]||[]).push(e);paint(e.dataset.s)});document.querySelectorAll('.brk[data-t]').forEach(b=>{const a=Date.now()-new Date(b.dataset.t);if(a>=0&&a<72e5)b.hidden=false})};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',rr):rr();seed();live();setInterval(seed,60000)})()";
 const MO_JS = "(()=>{const m=document.getElementById('mo');if(!m)return;const row=k=>m.querySelector('[data-k=\"'+k+'\"]');const show=k=>{row(k).hidden=false;m.hidden=false};const T=n=>n>=1e12?'$'+(n/1e12).toFixed(2)+' trillion':'$'+(n/1e9).toFixed(0)+' billion';fetch('https://api.coingecko.com/api/v3/global').then(r=>r.json()).then(j=>{const d=j&&j.data;if(!d)return;const cap=d.total_market_cap&&d.total_market_cap.usd,ch=d.market_cap_change_percentage_24h_usd,dom=d.market_cap_percentage&&d.market_cap_percentage.btc;if(cap){const r=row('cap');r.querySelector('em').textContent=T(cap);const i=r.querySelector('i');if(typeof ch==='number'){i.className=ch<0?'dn':'up';i.textContent=(ch<0?'▼':'▲')+Math.abs(ch).toFixed(2)+'% 24h'}else i.remove();show('cap')}if(dom){row('dom').querySelector('em').textContent=dom.toFixed(1)+'%';show('dom')}}).catch(()=>{});fetch('https://api.alternative.me/fng/?limit=1').then(r=>r.json()).then(j=>{const x=j&&j.data&&j.data[0];if(!x)return;const v=+x.value;if(!(v>=0&&v<=100))return;const r=row('fng');r.querySelector('em').textContent=v+' / 100';r.querySelector('small').textContent=x.value_classification;r.querySelector('.mo-bar span').style.left=v+'%';show('fng')}).catch(()=>{})})()";
-const ticker = (s) => LAYOUT[s.id] === "cd" ? `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small><s class="tk-live">Live</s> Coinbase · CoinGecko</small></div><script>${TICKER_JS}</script>` : "";
+const STK_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const B=t.dataset.base,L=JSON.parse(t.dataset.l);const r=t.querySelector('.tk-r');const E={},S={};const n2=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const fm=(s,p)=>s==='^TNX'?p.toFixed(2)+'%':s[0]==='^'?n2(p):'$'+n2(p);const cell=s=>'<span data-s=\"'+s+'\"><b>'+L[s]+'</b><em>—</em><i>—</i></span>';const h=Object.keys(L).map(cell).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(Object.keys(L).length*4)+'s';function reg(){document.querySelectorAll('[data-s]').forEach(e=>{const s=e.dataset.s;if(!(E[s]=E[s]||[]).includes(e))E[s].push(e)})}function spk(e,k){const g=e.querySelector('svg.spk');if(!g||!k||k.length<2)return;const lo=Math.min(...k),hi=Math.max(...k),w=80,h=24;g.innerHTML='<polyline fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" points=\"'+k.map((v,i)=>(i*w/(k.length-1)).toFixed(1)+','+(hi===lo?h/2:h-2-(v-lo)/(hi-lo)*(h-4)).toFixed(1)).join(' ')+'\"/>'}function paint(d){(E[d.s]||[]).forEach(e=>{const m=e.querySelector('em'),i=e.querySelector('i');if(m)m.textContent=fm(d.s,d.p);if(i&&d.c!=null){i.className=d.c<0?'dn':'up';i.textContent=(d.c<0?'▼':'▲')+Math.abs(d.c).toFixed(2)+'%'}e.classList.toggle('neg',d.c<0);spk(e,d.k);const o=S[d.s];if(o!=null&&o!==d.p){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(d.p>o?'fu':'fd')}});S[d.s]=d.p}async function go(){reg();const sy=Object.keys(E).slice(0,30);try{const j=await(await fetch(B+'/q?s='+encodeURIComponent(sy.join(',')))).json();(j.q||[]).forEach(paint);t.hidden=false;const at=Math.max(...(j.q||[]).map(x=>x.t||0));if(at)document.querySelectorAll('[data-at]').forEach(e=>e.textContent='Delayed · as of '+new Date(at*1000).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})+' ET')}catch(_){}}const brk=()=>document.querySelectorAll('.brk[data-t]').forEach(b=>{const a=Date.now()-new Date(b.dataset.t);if(a>=0&&a<72e5)b.hidden=false});const st=()=>{brk();go();setInterval(()=>{if(!document.hidden)go()},60000)};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',st):st()})()";
+// Stock tape for LeapsDesk and PaySums: delayed Yahoo Finance quotes through this site's /q endpoint.
+const TAPE = { ld: ["^GSPC", "^IXIC", "^DJI", "^RUT", "^VIX", "^TNX", "GC=F", "CL=F", "BTC-USD", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "JPM"], ps: ["^GSPC", "^IXIC", "^DJI", "^TNX", "GC=F", "CL=F"] };
+const stkName = (sym) => (STK.get(sym) || [sym, sym])[1];
+const ticker = (s, base = "") => {
+  if (s.id === "cr") return `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small><s class="tk-live">Live</s> Coinbase · CoinGecko</small></div><script>${TICKER_JS}</script>`;
+  const t = TAPE[s.id];
+  if (!t) return "";
+  const l = Object.fromEntries(t.map((x) => [x, x[0] === "^" || x.includes("=") || x.includes("-") ? stkName(x) : x]));
+  return `<div class="tk stk" id="tk" hidden data-base="${esc(base)}" data-l="${esc(JSON.stringify(l))}"><span class="tk-l">Markets</span><div class="tk-r"></div><small>Yahoo Finance · <span data-at>delayed</span></small></div><script>${STK_JS}</script>`;
+};
 
 // House ads: one truthful offer per site. UTM tags only on the brand's own domain, never on partner links.
 const PROMO = {
@@ -83,7 +95,7 @@ const PROMO = {
   cr: { kicker: "Advertise on CryptoBorne", h: "Put your brand in front of crypto readers.", feats: ["Homepage and article placements", "Sponsored Daily Brief slots", "Clearly labeled, no paid coverage"], cta: "Ask about advertising", url: "/advertise", note: "Sponsorships open", art: "coin" },
   cb: { kicker: "CaratBase alerts", h: "Know the moment your stone's price moves.", feats: ["Pick your exact spec", "We email you when prices move", "Free to set up"], cta: "Set a free price alert", url: "https://caratbase.com/", note: "Free", art: "gem" },
   aw: { kicker: "AlarmWake", h: "Wake up on time, right from your browser.", feats: ["Free online alarm clock", "No app or download", "Works on any device"], cta: "Set a free alarm", url: "https://alarmwake.com/", note: "Free", art: "curve" },
-  ps: { kicker: "PaySums calculator", h: "See your take-home pay before payday.", feats: ["Federal and state tax estimates", "Hourly or salary", "Free, no sign-up"], cta: "Calculate my paycheck", url: "https://paysums.com/", note: "Free", art: "bars" },
+  ps: { kicker: "PaySums documents", h: "Pay stubs, W-2s, 1099s and leases in minutes.", feats: ["Preview free, with a watermark", "Clean PDF from $2.99, pay once", "Made in your browser, no account"], cta: "Browse documents", url: "https://paysums.com/documents/", note: "Any 10 documents for $29", art: "doc", p: "Pay stubs, tax forms, letters and leases. Preview free, then download a clean PDF from $2.99. Pay once, no account." },
   as: { kicker: "AscentWork", h: "Find employers that sponsor work visas.", feats: ["US, UK, Canada and Europe", "Search by country and role", "Visa routes explained"], cta: "Search sponsoring employers", url: "https://ascentwork.com/", note: "Free", art: "curve" },
 };
 const promo = (s) => { const p = PROMO[s.id]; return p ? (p.url.startsWith("/") ? { ...p, url: pubBase(s) + p.url } : p) : promoDefault(s); };
@@ -99,6 +111,7 @@ const ART = {
   bars: `<svg viewBox="0 0 120 64" aria-hidden="true"><rect x="6" y="40" width="16" height="20" rx="3"/><rect x="30" y="30" width="16" height="30" rx="3"/><rect x="54" y="34" width="16" height="26" rx="3"/><rect x="78" y="18" width="16" height="42" rx="3"/><rect x="102" y="6" width="16" height="54" rx="3"/><path d="M8 34 L38 24 L62 28 L86 12 L112 2"/></svg>`,
   curve: `<svg viewBox="0 0 120 64" aria-hidden="true"><path class="ar" d="M2 54 C24 52 30 30 46 36 S70 50 82 26 S104 8 118 6 L118 62 L2 62Z"/><path d="M2 54 C24 52 30 30 46 36 S70 50 82 26 S104 8 118 6"/><circle cx="118" cy="6" r="3.5"/></svg>`,
   coin: `<svg viewBox="0 0 120 64" aria-hidden="true"><circle class="ar" cx="60" cy="32" r="27"/><circle cx="60" cy="32" r="27" fill="none"/><circle cx="60" cy="32" r="20" fill="none"/><path d="M54 20 V44 M60 17 V21 M60 43 V47 M54 20 H64 a6 6 0 0 1 0 12 H54 M54 32 H66 a6 6 0 0 1 0 12 H54"/></svg>`,
+  doc: `<svg viewBox="0 0 120 64" aria-hidden="true"><path class="ar" d="M34 4 H74 L88 18 V60 H34Z"/><path d="M34 4 H74 L88 18 V60 H34Z M74 4 V18 H88 M42 26 H80 M42 34 H80 M42 42 H66"/><circle class="ar" cx="86" cy="48" r="11"/><path d="M80 48 L84.5 52.5 L92 44"/></svg>`,
   gem: `<svg viewBox="0 0 120 64" aria-hidden="true"><path class="ar" d="M40 6 H80 L100 22 L60 60 L20 22Z"/><path d="M40 6 H80 L100 22 L60 60 L20 22Z M20 22 H100 M40 6 L50 22 L60 60 L70 22 L80 6"/></svg>`,
 };
 // House-ad rotation: sites with several own offers rotate them hourly; tall and mini on one page never match.
@@ -110,6 +123,43 @@ const HOUSE = {
     { kicker: "The Daily Brief", h: "The day's crypto news in one email.", feats: ["Every story links its sources", "No price predictions", "One email a day"], cta: "Get the Brief", url: "#brief", note: "Free", art: "bars" },
   ],
 };
+HOUSE.ps = [
+  { ...PROMO.ps },
+  { kicker: "PaySums pay stubs", h: "Need proof of pay? Make a pay stub in minutes.", feats: ["Employee or 1099 contractor", "Preview free before you pay", "Clean PDF for $7.99"], cta: "Make a pay stub", url: "https://paysums.com/pay-stub-generator/", note: "$7.99 · pay once", art: "doc" },
+  { kicker: "PaySums W-4", h: "Get your withholding right with a filled W-4.", feats: ["Works out your W-4 lines", "Download the filled form", "Preview free"], cta: "Fill my W-4", url: "https://paysums.com/w4-calculator/", note: "$4.99", art: "bars" },
+  { kicker: "PaySums 1099-NEC", h: "Paying contractors? File 1099-NECs by January 31.", feats: ["One form or a whole batch", "Made in your browser", "Preview free"], cta: "Make 1099-NECs", url: "https://paysums.com/1099-nec-generator/", note: "$2.99 per form", art: "doc" },
+  { kicker: "PaySums calculator", h: "See your take-home pay before payday.", feats: ["Federal and state tax estimates", "Hourly or salary", "Free, no sign-up"], cta: "Calculate my paycheck", url: "https://paysums.com/", note: "Free", art: "bars" },
+];
+// PaySums document catalogue (prices from paysums.com/documents). [path, code, name, line, price, topic regex]
+const PS_DOCS = [
+  ["pay-stub-generator/", "STUB", "Pay stub", "Proof of pay for employees, with taxes and year-to-date totals.", "$7.99", /pay ?stub|paycheck|wage|salary|minimum wage|pay rise|raise|overtime|earn/i],
+  ["w2-generator/", "W-2", "W-2 forms", "Year-end wage statements for your employees.", "$2.99/form", /w-?2|employer|tax season|filing season|irs/i],
+  ["1099-nec-generator/", "1099", "1099-NEC", "Report what you paid contractors. Due January 31.", "$2.99/form", /1099|contractor|freelanc|gig|self-employ/i],
+  ["w4-calculator/", "W-4", "W-4 + filled form", "Set your withholding and download the filled form.", "$4.99", /withhold|w-?4|refund|tax bracket|tax cut|tax bill|tax law|income tax|irs/i],
+  ["estimated-tax-vouchers/", "1040", "Quarterly tax vouchers", "Estimated tax for the quarter, with 1040-ES vouchers.", "$4.99", /estimated tax|quarterly|self-employ|freelanc|1040|side hustle/i],
+  ["income-verification-letter/", "LTR", "Income verification letter", "A letter confirming pay, for landlords and lenders.", "$4.99", /mortgage|loan|lender|landlord|apartment|rent|credit|verify/i],
+  ["lease-agreement-generator/", "LEASE", "Residential lease", "A lease for your rental, ready to sign.", "$9.99", /rent|lease|landlord|tenant|housing|home price|eviction/i],
+  ["contractor-agreement-generator/", "AGMT", "Contractor agreement", "Scope, pay and terms for independent contractors.", "$9.99", /contractor|freelanc|gig|misclassif/i],
+  ["offer-letter-generator/", "OFFER", "Job offer letter", "A clear offer letter with pay, start date and terms.", "$4.99", /hiring|hire|job offer|recruit|jobs report|payrolls|labor market|job market/i],
+  ["compare-job-offers/", "VS", "Compare job offers", "Line up two offers after tax and benefits.", "$4.99", /job offer|switch jobs|raise|salary|benefits/i],
+  ["total-compensation-statement/", "COMP", "Total compensation statement", "Show staff the full value of pay and benefits.", "$9.99", /benefits|compensation|retention|bonus/i],
+  ["payroll/", "PAY", "Payroll ledger", "Run payroll and keep the ledger in one place.", "$12/mo", /small business|payroll|employer/i],
+  ["uk/payslip-generator/", "UK", "UK payslip", "PAYE payslips with tax and National Insurance.", "$5.99", /uk|britain|british|hmrc|national insurance|chancellor|england|scotland|london/i],
+  ["uk/p60-generator/", "P60", "P60", "The UK end-of-year pay and tax summary.", "$5.99", /uk|britain|british|hmrc|chancellor/i],
+  ["in/salary-slip-generator/", "INR", "India salary slip", "Salary slips with Indian earnings and deductions.", "$1.79", /india|rupee/i],
+];
+const DOC_TOP = [0, 1, 2, 3, 5, 6, 7, 8];
+const docCard = (s, x, m) => `<a class="dc" href="${esc(utm(`https://paysums.com/${x[0]}`, s, m))}"><span class="dc-ic" aria-hidden="true">${x[1]}</span><b>${esc(x[2])}</b><span>${esc(x[3])}</span><em>${esc(x[4])}</em></a>`;
+const docFoot = (s, m) => `<p class="docs-f"><span><b>Any 10 documents for $29</b> · Preview free · Pay once, no account · Made in your browser</span><a href="${esc(utm("https://paysums.com/documents/", s, m))}">See all documents →</a></p>`;
+// In-article box: documents that match the story's topic, best match first, topped up with the best sellers.
+function docBox(s, post, d) {
+  if (s.id !== "ps") return "";
+  const h = `${post.title} ${post.dek}`, t = [...(d.tags || []), ...(d.takeaways || [])].join(" ");
+  const sc = PS_DOCS.map((x, i) => [i, (x[5].test(h) ? 2 : 0) + (x[5].test(t) ? 1 : 0)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  const pick = [...new Set([...sc, 0, 1, 2])].slice(0, 3);
+  return `<section class="docs" aria-label="From PaySums"><span class="sad-l">From PaySums</span><h2 class="docs-h">Need the paperwork?</h2><p class="docs-p">Make it on PaySums. Preview it free, then download a clean PDF.</p><div class="docs-g">${pick.map((i) => docCard(s, PS_DOCS[i], "article")).join("")}</div>${docFoot(s, "article")}</section>`;
+}
+const docGrid = (s) => s.id !== "ps" ? "" : `<section class="docs wide" aria-label="From PaySums"><div class="docs-t"><div><span class="sad-l">From PaySums</span><h2 class="docs-h">Documents for pay, tax and rent</h2><p class="docs-p">Pay stubs, tax forms, letters and leases. Preview free; clean PDF from $2.99.</p></div><div class="docs-b"><b>Any 10 documents</b><strong>$29</strong><span>Pay once · no account</span><a class="btn inv" href="${esc(utm("https://paysums.com/documents/", s, "home"))}">Browse all documents</a></div></div><div class="docs-g">${DOC_TOP.map((i) => docCard(s, PS_DOCS[i], "home")).join("")}</div></section>`;
 function housePick(s, v) {
   const l = HOUSE[s.id];
   if (!l) return promo(s);
@@ -124,7 +174,7 @@ function sideAd(s, v) {
 function header(s, base) {
   const day = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric" });
   if (LAYOUT[s.id] === "cd") return cdHeader(s, base, day);
-  return `<div class="ub"><div class="ub-in"><time>${day}</time><span><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/advertise">Advertise</a><a class="ub-s" href="#brief">Subscribe free</a></span></div></div><header class="sh"><div class="sh-in"><a class="logo" href="${esc(base)}/">${esc(s.name)}<span>News</span></a><nav aria-label="Sections"><a href="${esc(base)}/">Latest</a><a href="${esc(base)}/#top">Top stories</a><a href="${esc(base)}/feed.xml">RSS</a><a href="${esc(base)}/contribute">Write or advertise</a></nav><a class="btn sm" href="#brief">Get the Daily Brief</a></div></header>${ticker(s)}`;
+  return `<div class="ub"><div class="ub-in"><time>${day}</time><span><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a><a href="${esc(base)}/advertise">Advertise</a><a class="ub-s" href="#brief">Subscribe free</a></span></div></div><header class="sh"><div class="sh-in"><a class="logo" href="${esc(base)}/">${esc(s.name)}<span>News</span></a><nav aria-label="Sections"><a href="${esc(base)}/">Latest</a><a href="${esc(base)}/#top">Top stories</a><a href="${esc(base)}/feed.xml">RSS</a><a href="${esc(base)}/contribute">Write or advertise</a></nav><a class="btn sm" href="#brief">Get the Daily Brief</a></div></header>${ticker(s, base)}`;
 }
 // CoinDesk-style masthead: dark utility strip, monogram wordmark, desk nav, Subscribe/Advertise, <details> menu on phones.
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
@@ -132,7 +182,7 @@ function cdHeader(s, base, day) {
   const b = esc(base);
   const links = [["Latest", `${b}/`], ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
-  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s)}`;
+  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
 }
 // Topic desks per site. A story goes to the first desk whose pattern matches its title or tags; the last desk is the fallback.
 const DESKS = {
@@ -218,6 +268,93 @@ const COINS = [
   ["DOT", "Polkadot", "polkadot", /polkadot/i, "Polkadot launched in 2020 to connect separate blockchains, called parachains. It was founded by Gavin Wood, a co-founder of Ethereum; DOT is its token."],
 ];
 const coinsIn = (post, d = {}) => { const t = [post.title, post.dek, ...(d.tags || []), ...(d.takeaways || [])].join(" "); return COINS.filter((c) => c[3].test(t)).slice(0, 5); };
+// Stock and rate data for LeapsDesk and PaySums. Both proxy a public source through the edge cache, so readers never
+// hit Yahoo or FRED directly and a failure just hides the widget. Symbols are whitelisted: this is not an open proxy.
+const STOCKS = [
+  ["^GSPC", "S&P 500", "", "idx"], ["^IXIC", "Nasdaq", "", "idx"], ["^DJI", "Dow", "", "idx"], ["^RUT", "Russell 2000", "", "idx"], ["^VIX", "VIX", "", "idx"], ["^TNX", "10Y yield", "", "idx"],
+  ["GC=F", "Gold", "", "idx"], ["CL=F", "Crude oil", "", "idx"], ["BTC-USD", "Bitcoin", "", "idx"],
+  ["AAPL", "Apple", "apple", /\bapple\b|\baapl\b|iphone/i], ["MSFT", "Microsoft", "microsoft", /microsoft|\bmsft\b/i], ["NVDA", "Nvidia", "nvidia", /nvidia|\bnvda\b/i],
+  ["GOOGL", "Alphabet", "alphabet", /alphabet|google|\bgoogl?\b/i], ["AMZN", "Amazon", "amazon", /amazon|\bamzn\b/i], ["META", "Meta", "meta", /\bmeta platforms|\bmeta\b(?! ?data)|facebook/i],
+  ["TSLA", "Tesla", "tesla", /tesla|\btsla\b/i], ["AMD", "AMD", "amd", /\bamd\b|advanced micro/i], ["NFLX", "Netflix", "netflix", /netflix|\bnflx\b/i],
+  ["JPM", "JPMorgan", "jpmorgan", /jpmorgan|jp morgan|\bjpm\b/i], ["AVGO", "Broadcom", "broadcom", /broadcom|\bavgo\b/i], ["INTC", "Intel", "intel", /\bintel\b|\bintc\b/i],
+  ["BRK-B", "Berkshire", "berkshire-hathaway", /berkshire/i], ["WMT", "Walmart", "walmart", /walmart|\bwmt\b/i], ["XOM", "Exxon", "exxon-mobil", /exxon|\bxom\b/i],
+  ["RIVN", "Rivian", "rivian", /rivian|\brivn\b/i], ["F", "Ford", "ford", /\bford motor|\bford\b(?! foundation)/i], ["GM", "General Motors", "general-motors", /general motors/i],
+  ["BA", "Boeing", "boeing", /boeing/i], ["DIS", "Disney", "disney", /disney/i], ["ORCL", "Oracle", "oracle", /\boracle\b|\borcl\b/i], ["PLTR", "Palantir", "palantir", /palantir|\bpltr\b/i],
+];
+const STK = new Map(STOCKS.map((x) => [x[0], x]));
+const STK_CO = STOCKS.filter((x) => x[2]);
+// Headline companies first; a rival named only in a takeaway is shown only when the headline names no listed company.
+const stocksIn = (post, d = {}) => { const h = `${post.title} ${post.dek}`, t = [h, ...(d.tags || []), ...(d.takeaways || [])].join(" "); const top = STK_CO.filter((c) => c[3].test(h)); return (top.length ? top : STK_CO.filter((c) => c[3].test(t))).slice(0, 5); };
+async function edgeCached(req, key, ttl, make) {
+  const cache = caches.default, k = new Request(`https://cache.autoblog/${key}`);
+  const hit = await cache.match(k); if (hit) return hit;
+  let body;
+  try { body = await make(); } catch (e) { body = null; }
+  const r = new Response(JSON.stringify(body || { error: "unavailable" }), { status: body ? 200 : 503, headers: { "content-type": "application/json", "cache-control": `public, max-age=${body ? ttl : 30}`, "access-control-allow-origin": "*" } });
+  if (body) await cache.put(k, r.clone());
+  return r;
+}
+async function quotes(req, url) {
+  const syms = [...new Set((url.searchParams.get("s") || "").split(",").filter((x) => STK.has(x)))].slice(0, 30);
+  if (!syms.length) return new Response('{"error":"no symbols"}', { status: 400, headers: { "content-type": "application/json" } });
+  return edgeCached(req, `q/${syms.join(",")}`, 60, async () => {
+    const r = await fetch(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${encodeURIComponent(syms.join(","))}&range=1d&interval=15m`, { headers: { "user-agent": "Mozilla/5.0", accept: "application/json" } });
+    if (!r.ok) throw new Error(`yahoo ${r.status}`);
+    const j = await r.json(), out = [];
+    for (const x of (j.spark && j.spark.result) || []) {
+      const z = x.response && x.response[0]; if (!z || !z.meta) continue;
+      const m = z.meta, p = m.regularMarketPrice, pc = m.chartPreviousClose || m.previousClose;
+      if (typeof p !== "number") continue;
+      const cl = ((z.indicators && z.indicators.quote && z.indicators.quote[0].close) || []).filter((v) => typeof v === "number");
+      out.push({ s: x.symbol, p, c: pc ? ((p - pc) / pc) * 100 : null, pc, t: m.regularMarketTime, k: cl.filter((_, i) => i % Math.max(1, Math.floor(cl.length / 26)) === 0).map((v) => +v.toFixed(2)) });
+    }
+    if (!out.length) throw new Error("empty");
+    return { src: "Yahoo Finance", delayed: true, at: Date.now(), q: out };
+  });
+}
+// PaySums rates box. Each value names its source and its date; sources chosen because they answer from Cloudflare's edge.
+const isoUS = (d) => { const [m, dd, y] = d.split("/"); return `${y}-${m.padStart(2, "0")}-${dd.padStart(2, "0")}`; };
+async function rates(req) {
+  return edgeCached(req, "rates/v2", 21600, async () => {
+    const ua = { headers: { "user-agent": "Mozilla/5.0" } };
+    const pmms = async () => {
+      const r = await fetch("https://www.freddiemac.com/pmms/docs/PMMS_history.csv", ua);
+      if (!r.ok) return [];
+      const rows = (await r.text()).trim().split("\n").slice(1).map((l) => l.split(","));
+      const col = (i) => rows.filter((a) => a[i] && !isNaN(+a[i])).slice(-2);
+      const src = "Freddie Mac PMMS, weekly";
+      const m30 = col(1), m15 = col(3);
+      return [m30.length === 2 && { id: "m30", name: "30-year mortgage", src, d: isoUS(m30[1][0]), v: +m30[1][1], prev: +m30[0][1] },
+        m15.length === 2 && { id: "m15", name: "15-year mortgage", src, d: isoUS(m15[1][0]), v: +m15[1][3], prev: +m15[0][3] }];
+    };
+    const effr = async () => {
+      const r = await fetch("https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json", ua);
+      if (!r.ok) return [];
+      const x = (await r.json()).refRates || [];
+      if (x.length < 2) return [];
+      return [{ id: "effr", name: "Fed funds rate (effective)", src: "Federal Reserve Bank of New York, daily", d: x[0].effectiveDate, v: +x[0].percentRate, prev: +x[1].percentRate, band: x[0].targetRateFrom != null ? `${x[0].targetRateFrom}–${x[0].targetRateTo}%` : "" }];
+    };
+    const tsy = async () => {
+      const now = new Date();
+      for (let k = 0; k < 2; k++) {
+        const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
+        const ym = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        const r = await fetch(`https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/all/${ym}?type=daily_treasury_yield_curve&field_tdr_date_value_month=${ym}`, ua);
+        if (!r.ok) continue;
+        const lines = (await r.text()).trim().split("\n");
+        const head = lines[0].split(",").map((h) => h.replace(/"/g, ""));
+        const i = head.indexOf("10 Yr");
+        const rows = lines.slice(1).map((l) => l.split(",")).filter((a) => a[i] && !isNaN(+a[i]));
+        if (i < 0 || rows.length < 2) continue;
+        return [{ id: "t10", name: "10-year Treasury yield", src: "US Treasury, daily", d: isoUS(rows[0][0]), v: +rows[0][i], prev: +rows[1][i] }];
+      }
+      return [];
+    };
+    const r = (await Promise.all([pmms(), effr(), tsy()].map((p) => p.catch(() => [])))).flat().filter(Boolean);
+    if (!r.length) throw new Error("rates empty");
+    return { at: Date.now(), r };
+  });
+}
 const coinText = (r) => `${r.title} ${r.dek || ""}`;
 const brk = (iso) => (iso ? `<b class="brk" data-t="${esc(iso)}" hidden>Breaking</b>` : "");
 const DESK_DEK = {
@@ -232,6 +369,15 @@ async function coinPage(req, env, s, base, c) {
   return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
 }
 
+async function stockPage(req, env, s, base, c) {
+  const [sym, name, slug, re] = c;
+  const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => re.test(coinText(r))).slice(0, 60);
+  const dek = `${name} (${sym}) stock news from ${s.name}: every story that names ${name}, with sources on each one.`;
+  const list = storyList(req, s, base, rows, name);
+  const head = collectionLd(s, base, `${base}/${slug}`, `${name} stock news`, dek, rows);
+  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Company</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>—</em><i>—</i><svg class="spk" viewBox="0 0 80 24" aria-hidden="true"></svg><small data-at>Delayed quote · Yahoo Finance</small></div><p class="dek">News coverage of ${esc(name)} from ${esc(s.name)}. We report the news; we don't rate stocks or tell anyone to buy or sell.</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
+}
+
 async function deskPage(req, env, s, base, name) {
   const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => deskFor(s, r, {}) === name).slice(0, 60);
   const dek = (DESK_DEK[s.id] || {})[name] || `The latest ${name} stories from ${s.name} News.`;
@@ -242,7 +388,7 @@ async function deskPage(req, env, s, base, name) {
 function aboutPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
   const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`);
-  const noCalls = s.id === "cr" ? " We report the news. We don't make price predictions or tell anyone to buy or sell." : "";
+  const noCalls = ["cr", "ld", "ps"].includes(s.id) ? ` We report the news. We don't make ${s.id === "cr" ? "price predictions" : "market forecasts"} or tell anyone to buy or sell.` : "";
   return `${header(s, base)}<main class="idx ct"><span class="eyebrow">About</span><h1>About ${esc(s.name)} News</h1><p class="dek">${esc(s.name)} News covers ${esc(s.beat || "the news")}, fast and with sources on every story.</p>
 <div class="method"><p><b>What we cover.</b> ${desks.length ? `Stories are filed under ${desks.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : ""} US news comes first, then the world stories that matter to US readers.${noCalls}</p>
 <p><b>How a story gets made.</b> We only write a story once at least three independent publishers have reported it. Drafts are written with AI assistance from those reports, then checked by automated gates for accuracy against the sources, originality and readability. The editor reviews every story a gate flags before it runs, and every figure links to the source it came from.</p>
@@ -264,7 +410,7 @@ function privacyPage(s, base) {
 }
 function termsPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
-  const fin = ["cr", "ld"].includes(s.id) ? `<p><b>Not financial advice.</b> Nothing on ${esc(s.name)} is investment, tax or legal advice, and nothing here is a recommendation to buy, sell or hold any asset.${s.id === "cr" ? " Crypto assets are volatile and you can lose all of your money." : ""} Do your own research and talk to a licensed professional before you invest.</p>` : `<p><b>Information only.</b> Stories are news, not professional advice. Talk to a qualified professional before acting on anything you read here.</p>`;
+  const fin = ["cr", "ld", "ps"].includes(s.id) ? `<p><b>Not financial advice.</b> Nothing on ${esc(s.name)} is investment, tax or legal advice, and nothing here is a recommendation to buy, sell or hold any asset.${s.id === "cr" ? " Crypto assets are volatile and you can lose all of your money." : ""} Do your own research and talk to a licensed professional before you invest.</p>` : `<p><b>Information only.</b> Stories are news, not professional advice. Talk to a qualified professional before acting on anything you read here.</p>`;
   return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Legal</span><h1>Terms of use</h1><p class="dek">The plain-English rules for reading and using ${esc(s.name)} News.</p>
 <div class="method">${fin}
 <p><b>Accuracy.</b> Every story is built from at least three independent publishers and every figure is cited, but news moves fast and sources can be wrong. We correct errors openly; tell us at <a href="mailto:${esc(mail)}">${esc(mail)}</a>.</p>
@@ -407,6 +553,8 @@ function renderArticle(req, s, post, related, opts = {}) {
   const upd = post.updated_at || pub;
   const desk = deskFor(s, post, d);
   const cx = s.id === "cr" ? coinsIn(post, d) : [];
+  const sx = s.id === "ld" ? stocksIn(post, d) : [];
+  const stockRow = sx.length ? `<div class="cxr"><span>Stocks in this story</span>${sx.map(([c, n, slug]) => `<a class="cx lv" data-s="${c}" href="${esc(base)}/${slug}" title="${esc(n)} stock news"><b>${c}</b><em>—</em><i>—</i></a>`).join("")}</div>` : "";
   const coinRow = cx.length ? `<div class="cxr"><span>Coins in this story</span>${cx.map(([c, n, slug]) => `<a class="cx lv" data-s="${c}" href="${esc(base)}/${slug}" title="${esc(n)} news"><b>${c}</b><em>$—</em><i>—</i></a>`).join("")}</div>` : "";
   const sections = d.sections || [];
   const faq = (d.faq || []).filter((f) => f && f.q && f.a).slice(0, 5);
@@ -450,9 +598,10 @@ function renderArticle(req, s, post, related, opts = {}) {
 <span class="chip">${esc(desk || s.section)}</span>${s.id === "cr" ? brk(pub) : ""}<h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
 <div class="by">${by}</div>${shareBar(url, post.title)}
 ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">${imgCredit(s, d)}</span></figcaption></figure>` : ""}
-${coinRow}<div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
+${coinRow}${stockRow}<div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
+${docBox(s, post, d)}
 ${faqHtml}
 ${topicLinks(base, opts.topics || [])}
 <details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
@@ -463,7 +612,7 @@ ${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${sideAd(s, "mini")}</nav></aside></main>
 ${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
-<div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a></div></div>
+<div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(promo(s).p || s.cta_p)}</p></div><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a></div></div>
 ${footer(s, base)}`;
   return shell({ s, title: `${post.title} | ${s.name}`, desc: d.meta_description || post.dek, canonical: url, body: html, head, noindex: opts.noindex ?? !indexable(s) });
 }
@@ -471,6 +620,16 @@ ${footer(s, base)}`;
 const PER = 12;
 const card = (req, s, base, r, lead) => `<a class="card-l${lead ? " lead" : ""}" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${r.image_id}" alt="" width="${lead ? 1024 : 400}" height="${lead ? 576 : 225}"${lead ? ' fetchpriority="high"' : ' loading="lazy"'}>` : "<span></span>"}<div><span class="chip">${esc((s.id === "cr" && deskFor(s, r, {})) || s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small"><time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></span></div></a>`;
 
+const SNAP = ["^GSPC", "^IXIC", "^DJI", "^RUT", "^VIX", "^TNX", "GC=F", "CL=F"];
+const snapBox = () => `<section class="snap"><h2 class="kick">Market snapshot</h2><ul>${SNAP.map((c) => `<li data-s="${c}"><span>${esc(stkName(c))}</span><svg class="spk" viewBox="0 0 80 24" aria-hidden="true"></svg><em>—</em><i>—</i></li>`).join("")}</ul><p class="mo-src"><span data-at>Delayed quotes</span> · Source: Yahoo Finance. Five-day trend lines.</p></section>`;
+async function ratesBox(req) {
+  let j;
+  try { j = await (await rates(req)).json(); } catch (_) { return ""; }
+  if (!j || !(j.r || []).length) return "";
+  const dt = (d) => { const x = new Date(`${d}T12:00:00Z`); return isNaN(x) ? esc(d) : x.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); };
+  const li = (r) => { const ch = r.prev != null ? +(r.v - r.prev).toFixed(2) : null; return `<li><span>${esc(r.name)}${r.band ? `<small>Target ${esc(r.band)}</small>` : ""}</span><em>${Number(r.v).toFixed(2)}%</em>${ch != null ? (ch === 0 ? `<i class="fl">unch.</i>` : `<i class="${ch < 0 ? "dn" : "up"}">${ch < 0 ? "▼" : "▲"}${Math.abs(ch).toFixed(2)}</i>`) : "<i></i>"}<small class="rt-s">${esc(r.src)} · ${dt(r.d)}</small></li>`; };
+  return `<section class="snap rt"><h2 class="kick">Rates that move your money</h2><ul>${j.r.map(li).join("")}</ul><p class="mo-src">Change is versus the prior reading. Sources: Freddie Mac PMMS, New York Fed, U.S. Treasury.</p></section>`;
+}
 async function renderIndex(req, env, s, page = 1, partial = false) {
   const base = siteBase(req, s);
   const rows = (await env.DB.prepare("SELECT id,slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT ? OFFSET ?").bind(s.id, PER + 1, (page - 1) * PER).all()).results;
@@ -496,12 +655,19 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const groups = (DESKS[s.id] || []).map(([n]) => [n, below.filter((r) => deskFor(s, r, {}) === n)]).filter(([, l]) => l.length);
     const left = `<aside class="cd-left">${sm ? `<a class="cd-sm" href="${lnk(sm)}">${img(sm, 400, 225)}<b>${esc(sm.title)}</b></a>` : ""}<div class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time>${brk(r.published_at)}<b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</div></aside>`;
     const center = lead && `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span>${brk(lead.published_at)}<h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div>${brk(r.published_at)}<b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
-    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side"><section class="mo" id="mo" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coingecko.com/en/global-charts" rel="noopener" target="_blank">CoinGecko</a>. Updated hourly.</p></section><script>${MO_JS}</script>${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}${sideAd(s, "mini")}</aside></section>` : "";
+    const sideTop = s.id === "cr" ? `<section class="mo" id="mo" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coingecko.com/en/global-charts" rel="noopener" target="_blank">CoinGecko</a>. Updated hourly.</p></section><script>${MO_JS}</script>` : s.id === "ld" ? snapBox() : s.id === "ps" ? await ratesBox(req) : "";
+    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}${sideAd(s, "mini")}</aside></section>` : "";
     const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick"><a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a></h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
     const coins = [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["BNB", "BNB"], ["DOGE", "Dogecoin"]];
-    const rail = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${coins.map(([c, n]) => `<li data-s="${c}"><a href="${esc(base)}/${n.toLowerCase()}"><b>${c}</b><small>${n}</small><em>$—</em><i>—</i></a></li>`).join("")}</ul><p class="muted">Live prices from Coinbase and CoinGecko.</p></section>${sideAd(s, "tall")}${DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}<h2 class="kick">Coins</h2><p class="cd-cn">${COINS.slice(0, 8).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p><a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : ""}</aside>`;
+    const exp = (extra = "") => DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}${extra}<a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : "";
+    const stkRow = (c) => { const x = STK.get(c); return `<li data-s="${c}"><a${x && x[2] ? ` href="${esc(base)}/${x[2]}"` : ""}><b>${esc(c[0] === "^" || c.includes("=") ? x[1] : c)}</b><small>${esc(c[0] === "^" || c.includes("=") ? "Index" : x[1])}</small><em>—</em><i>—</i></a></li>`; };
+    const mkFoot = `<p class="muted" data-at>Delayed quotes from Yahoo Finance.</p>`;
+    const railLd = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Stocks</h2><ul>${["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "JPM"].map(stkRow).join("")}</ul>${mkFoot}</section>${sideAd(s, "tall")}${exp(`<h2 class="kick">Companies</h2><p class="cd-cn">${STK_CO.slice(0, 12).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p>`)}</aside>`;
+    const railPs = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${["^GSPC", "^IXIC", "^DJI", "^TNX"].map(stkRow).join("")}</ul>${mkFoot}</section>${sideAd(s, "tall")}${exp()}</aside>`;
+    const railCr = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${coins.map(([c, n]) => `<li data-s="${c}"><a href="${esc(base)}/${n.toLowerCase()}"><b>${c}</b><small>${n}</small><em>$—</em><i>—</i></a></li>`).join("")}</ul><p class="muted">Live prices from Coinbase and CoinGecko.</p></section>${sideAd(s, "tall")}${DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}<h2 class="kick">Coins</h2><p class="cd-cn">${COINS.slice(0, 8).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p><a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : ""}</aside>`;
+    const rail = s.id === "ld" ? railLd : s.id === "ps" ? railPs : railCr;
     const h1 = `<h1 class="cd-h1">${esc(s.name)} News${page > 1 ? ` <span class="muted">· page ${page}</span>` : ""}</h1>`;
-    cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${rowsHtml}<div class="cd-riv"><div>${list || more ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div></div>${list || more ? rail : ""}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
+    cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${docGrid(s)}${rowsHtml}<div class="cd-riv"><div>${list || more ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div></div>${list || more ? rail : ""}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
   }
   const body = cd ? cdBody : `${header(s, base)}<div class="home-w"><main class="idx home" id="main">${intro}${frontHtml}${front.length ? nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, front.map((r) => r.title)) : ""}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`)}</main><div class="home-ad">${sideAd(s, "tall")}</div></div>${footer(s, base)}<script>${FEED_JS}</script>`;
   return shell({ s, title: `${s.name} News: ${s.beat}${page > 1 ? ` (page ${page})` : ""}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: pageUrl(page), body, noindex: !indexable(s),
@@ -526,6 +692,7 @@ async function renderSitemap(req, env, only) {
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
+    if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
     const rows = (await env.DB.prepare("SELECT slug,updated_at,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 1000").bind(s.id).all()).results;
     urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><lastmod>${esc(w3cDate(r.updated_at || r.published_at))}</lastmod></url>`));
@@ -1605,6 +1772,8 @@ async function handle(req, env, ctx) {
     if (!s) return html("Not found", 404);
     const rest = (mm[2] || "").replace(/\/$/, "");
     const robots = indexable(s) ? {} : { "x-robots-tag": "noindex" };
+    if (rest === "q" && (s.id === "ld" || s.id === "ps")) return quotes(req, url);
+    if (rest === "rates" && s.id === "ps") return rates(req);
     if (indexable(s) && url.hostname.endsWith(".workers.dev")) return Response.redirect(`${siteBase(req, s)}/${rest}`, 301);
     if (mm[2] === undefined) return Response.redirect(`${url.origin}/news/${s.id}/`, 301);
     if (rest === "") {
@@ -1623,6 +1792,8 @@ async function handle(req, env, ctx) {
     }
     const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    const stk = s.id === "ld" && STK_CO.find((c) => c[2] === rest);
+    if (stk) { const base = siteBase(req, s), sp = await stockPage(req, env, s, base, stk); return html(shell({ s, title: `${stk[1]} (${stk[0]}) stock news | ${s.name}`, desc: sp.dek, canonical: `${base}/${rest}`, head: sp.head, body: sp.body, noindex: !indexable(s) || sp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const coin = s.id === "cr" && COINS.find((c) => c[2] === rest);
     if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const desk = deskByslug(s, rest);
