@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       site:
-        description: "Site id (bp, ld, cb) or blank for all due sites"
+        description: "Site id (bp, ld, cb, cr) or blank for all due sites"
         required: false
         default: ""
 concurrency:

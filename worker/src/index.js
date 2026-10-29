@@ -1,6 +1,7 @@
 // AutoBlog worker: storage, AI proxy, approval dashboard and public /news pages.
 // Heavy work (feeds, clustering, QC) runs in pipeline/cycle.py on GitHub Actions.
 import CSS from "./site.css";
+import ADMIN_CSS from "./admin.css";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -62,9 +63,11 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ?
 const PROMO = {
   bp: { kicker: "BrightPeak Ads", h: "Is your Meta ad spend working as hard as it should?", feats: ["Ad account setup review", "Tracking and pixel check", "Short written report"], cta: "Get my free audit", url: "https://brightpeakads.com/#audit", note: "Free · No obligation", art: "bars" },
   ld: { kicker: "LeapsDesk Pro", h: "Find long-dated calls worth holding.", feats: ["Daily LEAPS candidate scores", "Valuation, earnings and drawdown checks", "Built for 1 to 2 year positions"], cta: "See today's scores", url: "https://leapsdesk.com/", note: "$29/mo", art: "curve" },
+  cr: { kicker: "Advertise on CryptoBorne", h: "Put your brand in front of crypto readers.", feats: ["Homepage and article placements", "Sponsored Daily Brief slots", "Clearly labeled, no paid coverage"], cta: "Ask about advertising", url: "/contribute?kind=ad", note: "Sponsorships open", art: "coin" },
   cb: { kicker: "CaratBase alerts", h: "Know the moment your stone's price moves.", feats: ["Pick your exact spec", "We email you when prices move", "Free to set up"], cta: "Set a free price alert", url: "https://caratbase.com/", note: "Free", art: "gem" },
 };
-const promo = (s) => PROMO[s.id] || { kicker: s.name, h: s.cta_h, feats: [], cta: s.cta_text, url: s.cta_url, note: "", art: "bars" };
+const promo = (s) => { const p = PROMO[s.id]; return p ? (p.url.startsWith("/") ? { ...p, url: pubBase(s) + p.url } : p) : promoDefault(s); };
+const promoDefault = (s) => ({ kicker: s.name, h: s.cta_h, feats: [], cta: s.cta_text, url: s.cta_url, note: "", art: "bars" });
 function utm(u, s, medium) {
   try {
     const x = new URL(u), own = String(s.domain || "").replace(/^www\./, "");
@@ -75,6 +78,7 @@ function utm(u, s, medium) {
 const ART = {
   bars: `<svg viewBox="0 0 120 64" aria-hidden="true"><rect x="6" y="40" width="16" height="20" rx="3"/><rect x="30" y="30" width="16" height="30" rx="3"/><rect x="54" y="34" width="16" height="26" rx="3"/><rect x="78" y="18" width="16" height="42" rx="3"/><rect x="102" y="6" width="16" height="54" rx="3"/><path d="M8 34 L38 24 L62 28 L86 12 L112 2"/></svg>`,
   curve: `<svg viewBox="0 0 120 64" aria-hidden="true"><path class="ar" d="M2 54 C24 52 30 30 46 36 S70 50 82 26 S104 8 118 6 L118 62 L2 62Z"/><path d="M2 54 C24 52 30 30 46 36 S70 50 82 26 S104 8 118 6"/><circle cx="118" cy="6" r="3.5"/></svg>`,
+  coin: `<svg viewBox="0 0 120 64" aria-hidden="true"><circle class="ar" cx="60" cy="32" r="27"/><circle cx="60" cy="32" r="27" fill="none"/><circle cx="60" cy="32" r="20" fill="none"/><path d="M54 20 V44 M60 17 V21 M60 43 V47 M54 20 H64 a6 6 0 0 1 0 12 H54 M54 32 H66 a6 6 0 0 1 0 12 H54"/></svg>`,
   gem: `<svg viewBox="0 0 120 64" aria-hidden="true"><path class="ar" d="M40 6 H80 L100 22 L60 60 L20 22Z"/><path d="M40 6 H80 L100 22 L60 60 L20 22Z M20 22 H100 M40 6 L50 22 L60 60 L70 22 L80 6"/></svg>`,
 };
 function sideAd(s, v) {
@@ -290,70 +294,417 @@ async function distribute(req, env, id) {
 }
 
 // ---------- admin ----------
-const adminShell = (title, body) => shell({ s: { accent: "#1d5bd6", accent_d: "#7aa7ff" }, title, noindex: true,
-  head: `<style>.adm{max-width:1100px;margin:0 auto;padding:24px 16px}.adm h1{font:700 28px 'Source Serif 4',serif;margin:0 0 4px}.pill{font:500 12px 'IBM Plex Mono',monospace;padding:2px 8px;border-radius:99px;background:var(--s-soft);border:1px solid var(--s-line)}.pass{color:#1a7f37}.fail{color:#c62828}.warn{color:#9a6700}.adm form.inline{display:inline}.adm input,.adm select{font:inherit;padding:7px 9px;border:1px solid var(--s-line);border-radius:6px;background:var(--s-bg);color:var(--s-ink);max-width:100%}.adm .btn.ghost{background:transparent;color:var(--s-ink);border:1px solid var(--s-line)}.adm nav.top{display:flex;gap:14px;margin:10px 0 20px;flex-wrap:wrap}.prevbar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.prevbar .btn{background:#fff;color:#111}.prevbar .btn.rej{background:#c62828;color:#fff}.qc{max-width:900px;margin:0 auto;padding:16px}</style>`,
-  body });
+const WORKER_ORIGIN = "https://autoblog.sunnyatlanta20.workers.dev";
+const pubBase = (s) => (s.base_url || `${WORKER_ORIGIN}/news/${s.id}`).replace(/\/$/, "");
+const ico = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const IC = {
+  home: ico('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
+  queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
+  mail: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+  users: ico('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5.5 6.5-5.5s5.7 2.1 6.5 5.5M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.7.7 3 2.6 3.5 5.2"/>'),
+  inbox: ico('<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>'),
+  gear: ico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+  out: ico('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+  ext: ico('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
+};
+const fmtN = (n) => Number(n || 0).toLocaleString("en-US");
+const ago = (iso) => {
+  if (!iso) return "never";
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+};
+const dayISO = (offset = 0) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+const q1 = async (env, sql, ...b) => { try { return await env.DB.prepare(sql).bind(...b).first(); } catch { return null; } };
+const qa = async (env, sql, ...b) => { try { return (await env.DB.prepare(sql).bind(...b).all()).results; } catch { return []; } };
 
-const loginPage = (msg = "") => adminShell("AutoBlog admin", `<main class="adm"><h1>AutoBlog</h1><p class="muted">Enter the admin PIN.</p>${msg ? `<p class="fail">${esc(msg)}</p>` : ""}<form method="post" action="/admin/login"><input type="password" name="pin" autocomplete="current-password" aria-label="PIN" required> <button class="btn">Sign in</button></form></main>`);
+const adminDoc = (title, inner, head = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} · AutoBlog</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}"><style>${ADMIN_CSS}</style>${head}</head><body class="site">${inner}</body></html>`;
 
+async function adminShell(env, active, title, sub, inner, head = "", actions = "") {
+  const sites = await allSites(env);
+  const pend = (await q1(env, "SELECT COUNT(*) n FROM posts WHERE status='pending_review'"))?.n || 0;
+  const held = (await q1(env, "SELECT COUNT(*) n FROM campaigns WHERE status='held'"))?.n || 0;
+  const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries"))?.n || 0;
+  const live = (await q1(env, "SELECT COUNT(*) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
+  const nav = [
+    ["/admin", "home", "Overview", ""],
+    ["/admin/queue", "queue", "Review queue", pend ? `<span class="ct hot">${pend}</span>` : ""],
+    ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
+    ["/admin/subscribers", "users", "Subscribers", ""],
+    ["/admin/inquiries", "inbox", "Inquiries", inq ? `<span class="ct">${inq}</span>` : ""],
+    ["/admin/sites", "gear", "Site settings", ""],
+  ].map(([h, i, l, c]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ""}>${IC[i]}<span>${l}</span>${c}</a>`).join("");
+  const siteNav = sites.map((s) => `<a href="/admin/s/${esc(s.id)}"${active === `/admin/s/${s.id}` ? ' aria-current="page"' : ""}><i class="dot" style="background:${esc(s.accent)}"></i><span>${esc(s.name)}</span>${s.enabled ? "" : '<span class="ct">off</span>'}</a>`).join("");
+  return adminDoc(title, `<div class="ab"><aside class="ab-side"><a class="ab-brand" href="/admin"><span class="ab-mark">A</span><span>AutoBlog<small>Newsroom control</small></span></a>
+<nav class="ab-nav" aria-label="Admin">${nav}</nav><p class="ab-lbl">Sites</p><nav class="ab-nav ab-sites" aria-label="Sites">${siteNav}</nav>
+<div class="ab-foot"><span><i class="live-dot"></i>${fmtN(live)} active now</span><form method="post" action="/admin/logout"><button class="b sm sec">${IC.out}Sign out</button></form></div></aside>
+<main class="ab-main" id="main"><header class="ab-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${actions}</header>${inner}</main></div>`, head);
+}
+
+const loginPage = (msg = "") => adminDoc("Sign in", `<div class="ab login"><div class="card"><div class="card-b stack"><a class="ab-brand"><span class="ab-mark">A</span><span>AutoBlog<small>Newsroom control</small></span></a>
+<h1>Sign in</h1><p class="muted">Enter the admin PIN to review drafts, emails and traffic.</p>${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}
+<form method="post" action="/admin/login" class="stack"><label for="pin">Admin PIN</label><input id="pin" type="password" name="pin" autocomplete="current-password" required autofocus><button class="b pri lg">Sign in</button></form></div></div></div>`);
+
+const gateCls = (g) => (g.pass ? "p" : g.warn ? "w" : "f");
 function qcTable(qc) {
   const gates = qc?.gates || [];
-  return `<div class="tw"><table><thead><tr><th>Gate</th><th>Result</th><th>Detail</th></tr></thead><tbody>${gates.map((g) => `<tr><td>${esc(g.name)}</td><td class="${g.pass ? "pass" : g.warn ? "warn" : "fail"}">${g.pass ? "Pass" : g.warn ? "Check" : "Fail"}</td><td class="small">${esc(g.detail || "")}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="tscroll"><table class="tbl"><thead><tr><th>Gate</th><th>Result</th><th>Detail</th></tr></thead><tbody>${gates.map((g) => `<tr><td>${esc(g.name)}</td><td><span class="tag ${g.pass ? "ok" : g.warn ? "warn" : "bad"}">${g.pass ? "Pass" : g.warn ? "Check" : "Fail"}</span></td><td class="small">${esc(g.detail || "")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+const distTable = (dist) => dist.length ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Channel</th><th>Status</th><th>When</th><th>Detail</th></tr></thead><tbody>${dist.map((d) => `<tr><td>${esc(d.channel)}</td><td><span class="tag ${/ok|sent|2\d\d/.test(d.status) ? "ok" : "warn"}">${esc(d.status)}</span></td><td class="small">${esc(fmtET(d.at))}</td><td class="small mono">${esc(String(d.detail || "").slice(0, 160))}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted small">Not distributed yet. IndexNow, WebSub and the Google News sitemap fire when the story is approved.</p>';
+
+const stat = (k, v, s = "", href = "") => `<${href ? `a href="${href}"` : "div"} class="stat"><span class="k">${k}</span><span class="v">${v}</span>${s ? `<span class="s">${s}</span>` : ""}</${href ? "a" : "div"}>`;
+const SRC_LABEL = { gnews: "Google News", google: "Google Search", search: "Other search", social: "Social", direct: "Direct / email", internal: "Internal", other: "Other sites" };
+
+async function siteStats(env, s) {
+  const t = dayISO(), w = dayISO(6), five = new Date(Date.now() - 300000).toISOString();
+  const [live, today, week, gn, subs, pub, pend] = await Promise.all([
+    q1(env, "SELECT COUNT(*) n FROM views WHERE site=? AND at>?", s.id, five),
+    q1(env, "SELECT COUNT(*) n FROM views WHERE site=? AND day=?", s.id, t),
+    q1(env, "SELECT COUNT(*) n FROM views WHERE site=? AND day>=?", s.id, w),
+    q1(env, "SELECT COUNT(*) n FROM views WHERE site=? AND day>=? AND src='gnews'", s.id, w),
+    q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND COALESCE(status,'active')='active'", s.id),
+    q1(env, "SELECT COUNT(*) n FROM posts WHERE site=? AND status='published'", s.id),
+    q1(env, "SELECT COUNT(*) n FROM posts WHERE site=? AND status='pending_review'", s.id),
+  ]);
+  return { live: live?.n || 0, today: today?.n || 0, week: week?.n || 0, gn: gn?.n || 0, subs: subs?.n || 0, pub: pub?.n || 0, pend: pend?.n || 0 };
 }
 
 async function adminHome(req, env) {
-  const url = new URL(req.url);
-  const status = url.searchParams.get("status") || "pending_review";
   const sites = await allSites(env);
-  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
-  const counts = Object.fromEntries((await env.DB.prepare("SELECT status, COUNT(*) n FROM posts GROUP BY status").all()).results.map((r) => [r.status, r.n]));
-  const rows = (await env.DB.prepare("SELECT id,site,title,status,created_at,published_at,qc,note FROM posts WHERE status=? ORDER BY created_at DESC LIMIT 100").bind(status).all()).results;
-  const tabs = ["pending_review", "published", "rejected_qc", "rejected"].map((t) => `<a href="/admin?status=${t}" ${t === status ? 'aria-current="page" style="font-weight:700"' : ""}>${t.replace("_", " ")} (${counts[t] || 0})</a>`).join("");
-  const list = rows.map((r) => {
-    const qc = parse(r.qc, {});
-    const passed = (qc.gates || []).filter((g) => g.pass).length;
-    return `<tr><td><span class="pill">${esc(byId[r.site]?.name || r.site)}</span></td><td><a href="/admin/p/${r.id}"><b>${esc(r.title)}</b></a>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td><td class="small">${passed}/${(qc.gates || []).length}</td><td class="small">${esc(fmtET(r.published_at || r.created_at))}</td>
-<td>${r.status === "pending_review" ? `<form class="inline" method="post" action="/admin/p/${r.id}/approve"><button class="btn sm">Approve</button></form> <form class="inline" method="post" action="/admin/p/${r.id}/reject"><button class="btn sm ghost">Reject</button></form>` : r.status === "published" ? `<a href="/news/${esc(r.site)}/" class="small">live</a> <form class="inline" method="post" action="/admin/p/${r.id}/unpublish"><button class="btn sm ghost">Unpublish</button></form>` : ""}</td></tr>`;
-  }).join("") || `<tr><td colspan="5" class="muted">Nothing here.</td></tr>`;
-  const runs = (await env.DB.prepare("SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 12").all()).results;
-  const runList = runs.map((r) => `<tr><td class="small">${esc(fmtET(r.at))}</td><td><span class="pill">${esc(r.site)}</span></td><td class="small">${esc(r.summary)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No cycles yet.</td></tr>`;
-  return adminShell("AutoBlog queue", `<main class="adm"><h1>AutoBlog</h1><p class="muted">Every draft waits here for a human. Nothing publishes without Approve.</p>
-<nav class="top">${tabs}<a href="/admin/sites">Site settings</a><a href="/admin/subscribers">Subscribers</a><a href="/admin/inquiries">Submissions</a></nav>
-<div class="tw"><table><thead><tr><th>Site</th><th>Story</th><th>QC</th><th>Time</th><th></th></tr></thead><tbody>${list}</tbody></table></div>
-<h3 style="margin-top:32px">Recent cycles</h3><div class="tw"><table><tbody>${runList}</tbody></table></div></main>`);
+  const stats = await Promise.all(sites.map((s) => siteStats(env, s)));
+  const sum = (k) => stats.reduce((a, x) => a + x[k], 0);
+  const runs = await qa(env, "SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 10");
+  const ranks = await qa(env, "SELECT site,query,position,title,at FROM gn_ranks WHERE position IS NOT NULL AND at>? ORDER BY position LIMIT 6", new Date(Date.now() - 86400000).toISOString());
+  const cards = sites.map((s, i) => { const x = stats[i]; return `<a class="card site-tile" href="/admin/s/${esc(s.id)}" style="--sc:${esc(s.accent)}"><div class="card-h"><span><i class="dot" style="background:${esc(s.accent)}"></i><b>${esc(s.name)}</b></span><span class="tag ${s.base_url ? "ok" : "warn"}">${s.base_url ? "Live" : "Not mounted"}</span></div>
+<div class="card-b"><div class="mini"><span><b>${fmtN(x.live)}</b>active now</span><span><b>${fmtN(x.today)}</b>views today</span><span><b>${fmtN(x.gn)}</b>Google News 7d</span><span><b>${fmtN(x.subs)}</b>subscribers</span></div><p class="small muted">${fmtN(x.pub)} published · ${x.pend ? `<b>${x.pend} awaiting review</b>` : "queue clear"} · ${esc(s.base_url ? new URL(s.base_url).host + new URL(s.base_url).pathname.replace(/\/$/, "") : "workers.dev preview")}</p></div></a>`; }).join("");
+  const tl = runs.map((r) => `<li><time>${esc(ago(r.at))}</time><b>${esc(r.site)}</b> ${esc(String(r.summary || "").slice(0, 180))}</li>`).join("");
+  const rk = ranks.map((r) => `<li><span class="rank${r.position <= 3 ? " top" : ""}">#${r.position}</span><span><b>${esc(r.title)}</b><span class="small muted">“${esc(r.query)}” · ${esc(r.site)} · ${esc(ago(r.at))}</span></span></li>`).join("");
+  return adminShell(env, "/admin", "Overview", `${sites.length} newsrooms · ${fmtN(sum("live"))} readers active now`,
+    `<section class="stats">${stat("Awaiting review", fmtN(sum("pend")), "drafts that passed QC", "/admin/queue")}${stat("Views today", fmtN(sum("today")), `${fmtN(sum("week"))} in the last 7 days`)}${stat("From Google News", fmtN(sum("gn")), "views, last 7 days")}${stat("Subscribers", fmtN(sum("subs")), "active, all sites", "/admin/subscribers")}</section>
+<section class="tiles">${cards}</section>
+<div class="split"><section class="card"><div class="card-h"><h2>Google News positions</h2><span class="small muted">last 24h</span></div><div class="card-b">${rk ? `<ol class="feed">${rk}</ol>` : '<p class="empty"><b>No placements found yet.</b>We check each site\'s Google News queries every 30 minutes. Stories appear once Google indexes the real domain.</p>'}</div></section>
+<section class="card"><div class="card-h"><h2>Newsroom activity</h2><span class="small muted">pipeline runs</span></div><div class="card-b">${tl ? `<ol class="tl">${tl}</ol>` : '<p class="empty"><b>No runs yet.</b></p>'}</div></section></div>`,
+    '<meta http-equiv="refresh" content="60">');
 }
 
-const distTable = (rows) => !rows.length ? "" : `<details class="qc" open><summary><b>Distribution</b></summary><table>${rows.map((r) =>
-  `<tr><td>${esc(fmtET(r.at))}</td><td>${esc(r.channel)}</td><td class="${r.status === "ok" ? "pass" : r.status === "error" ? "fail" : ""}">${esc(r.status)}</td><td>${esc(r.detail)}</td></tr>`).join("")}</table></details>`;
+async function adminQueue(req, env) {
+  const url = new URL(req.url);
+  const status = url.searchParams.get("status") || "pending_review";
+  const site = url.searchParams.get("site") || "";
+  const sites = await allSites(env);
+  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const counts = Object.fromEntries((await qa(env, "SELECT status, COUNT(*) n FROM posts GROUP BY status")).map((r) => [r.status, r.n]));
+  const rows = await qa(env, `SELECT id,site,title,dek,status,created_at,published_at,qc,note FROM posts WHERE status=?${site ? " AND site=?" : ""} ORDER BY created_at DESC LIMIT 100`, ...(site ? [status, site] : [status]));
+  const LBL = { pending_review: "Awaiting review", published: "Published", rejected_qc: "Failed QC", rejected: "Rejected", unpublished: "Unpublished" };
+  const chips = Object.keys(LBL).map((t) => `<a class="chip" href="/admin/queue?status=${t}${site ? `&site=${site}` : ""}"${t === status ? ' aria-current="page"' : ""}>${LBL[t]} <span>${counts[t] || 0}</span></a>`).join("")
+    + `<span class="sep"></span>` + [["", "All sites"], ...sites.map((s) => [s.id, s.name])].map(([id, n]) => `<a class="chip" href="/admin/queue?status=${status}${id ? `&site=${id}` : ""}"${id === site ? ' aria-current="page"' : ""}>${esc(n)}</a>`).join("");
+  const list = rows.map((r) => {
+    const s = byId[r.site] || { name: r.site, accent: "#888" };
+    const qc = parse(r.qc, {});
+    const g = qc.gates || [];
+    const acts = r.status === "pending_review"
+      ? `<form class="il" method="post" action="/admin/p/${r.id}/approve"><button class="b pri sm">Approve</button></form><form class="il" method="post" action="/admin/p/${r.id}/reject"><button class="b sec sm">Reject</button></form>`
+      : r.status === "published" ? `<a class="b sec sm" href="${esc(pubBase(s))}/" target="_blank" rel="noopener">${IC.ext}Site</a>` : "";
+    return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · #${r.id} · ${esc(ago(r.published_at || r.created_at))}<span class="gates" title="QC gates">${g.map((x) => `<i class="${gateCls(x)}"></i>`).join("")}</span>${g.length ? `<span class="small">${g.filter((x) => x.pass).length}/${g.length}</span>` : ""}</div>
+<a class="t" href="/admin/p/${r.id}">${esc(r.title)}</a><p class="d">${esc(r.note || r.dek || "")}</p></div><div class="acts"><a class="b sec sm" href="/admin/p/${r.id}">Preview</a>${acts}</div></li>`;
+  }).join("");
+  return adminShell(env, "/admin/queue", "Review queue", "Nothing publishes until you approve it. Every draft has passed the 3-source rule and QC gates.",
+    `<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : `<p class="empty"><b>Nothing here.</b>${status === "pending_review" ? "The hourly cycle adds drafts when at least three independent sources cover a story." : ""}</p>`}</section>`);
+}
+
+function trafficChart(days) {
+  const W = 720, H = 180, pad = 24, n = days.length, max = Math.max(4, ...days.map((d) => d.n));
+  const bw = (W - pad * 2) / n;
+  const bars = days.map((d, i) => {
+    const x = pad + i * bw + 3, h = (d.n / max) * (H - 44), hg = (d.g / max) * (H - 44);
+    return `<g><title>${d.day}: ${d.n} views, ${d.g} from Google News</title><rect class="a" x="${x.toFixed(1)}" y="${(H - 24 - h).toFixed(1)}" width="${(bw - 6).toFixed(1)}" height="${h.toFixed(1)}" rx="3"/>${d.g ? `<rect class="g" x="${x.toFixed(1)}" y="${(H - 24 - hg).toFixed(1)}" width="${(bw - 6).toFixed(1)}" height="${hg.toFixed(1)}" rx="3"/>` : ""}${i % 2 === n % 2 ? "" : `<text x="${(x + (bw - 6) / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${d.day.slice(5).replace("-", "/")}</text>`}</g>`;
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Views per day, last 14 days"><line x1="${pad}" x2="${W - pad}" y1="${H - 24}" y2="${H - 24}"/><text x="${pad}" y="12">${max} views</text>${bars}</svg><p class="legend"><i class="a"></i>All views <i class="g"></i>From Google News</p>`;
+}
+
+async function adminSite(req, env, id) {
+  const s = await getSite(env, id);
+  if (!s) return null;
+  const x = await siteStats(env, s);
+  const since = dayISO(13);
+  const daily = Object.fromEntries((await qa(env, "SELECT day, COUNT(*) n, SUM(src='gnews') g FROM views WHERE site=? AND day>=? GROUP BY day", s.id, since)).map((r) => [r.day, r]));
+  const days = Array.from({ length: 14 }, (_, i) => { const d = dayISO(13 - i); return { day: d, n: daily[d]?.n || 0, g: daily[d]?.g || 0 }; });
+  const srcs = await qa(env, "SELECT src, COUNT(*) n FROM views WHERE site=? AND day>=? GROUP BY src ORDER BY n DESC", s.id, dayISO(6));
+  const tot = srcs.reduce((a, r) => a + r.n, 0) || 1;
+  const top = await qa(env, "SELECT path, COUNT(*) n, SUM(src='gnews') g FROM views WHERE site=? AND day>=? GROUP BY path ORDER BY n DESC LIMIT 8", s.id, dayISO(6));
+  const posts = Object.fromEntries((await qa(env, "SELECT id,slug,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 200", s.id)).map((p) => [p.slug, p]));
+  const ranks = await qa(env, "SELECT query, position, title, post_id, at FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE site=? GROUP BY query) ORDER BY position IS NULL, position", s.id);
+  const hits = await qa(env, "SELECT at, path, src, country FROM views WHERE site=? ORDER BY id DESC LIMIT 12", s.id);
+  const recent = await qa(env, "SELECT id,title,status,published_at,created_at FROM posts WHERE site=? ORDER BY created_at DESC LIMIT 6", s.id);
+  const titleOf = (path) => { const slug = path.replace(/\/$/, "").split("/").pop(); return posts[slug]?.title || (slug ? path : "Homepage"); };
+  const srcList = srcs.map((r) => `<li${r.src === "gnews" ? ' class="gn"' : ""}><span>${esc(SRC_LABEL[r.src] || r.src)}</span><span class="tr"><i style="width:${Math.max(2, Math.round((r.n / tot) * 100))}%"></i></span><b>${fmtN(r.n)}</b></li>`).join("");
+  const topRows = top.map((r) => `<tr><td><a href="${esc(new URL(pubBase(s)).origin + r.path)}" target="_blank" rel="noopener">${esc(titleOf(r.path))}</a></td><td class="n">${fmtN(r.n)}</td><td class="n">${fmtN(r.g)}</td></tr>`).join("");
+  const rankRows = ranks.map((r) => `<tr><td>${esc(r.query)}</td><td>${r.position ? `<span class="rank${r.position <= 3 ? " top" : ""}">#${r.position}</span>` : '<span class="muted small">Not in top results</span>'}</td><td class="small">${esc(r.title || "")}</td><td class="small muted">${esc(ago(r.at))}</td></tr>`).join("");
+  const hitRows = hits.map((h) => `<li><span class="p">${esc(titleOf(h.path))}</span><span class="small muted">${esc(SRC_LABEL[h.src] || h.src)}${h.country ? ` · ${esc(h.country)}` : ""} · ${esc(ago(h.at))}</span></li>`).join("");
+  const recRows = recent.map((p) => `<li><a href="/admin/p/${p.id}">${esc(p.title)}</a><span class="small muted">${esc(p.status.replace("_", " "))} · ${esc(ago(p.published_at || p.created_at))}</span></li>`).join("");
+  const actions = `<div class="acts"><a class="b sec" href="${esc(pubBase(s))}/" target="_blank" rel="noopener">${IC.ext}View site</a><a class="b sec" href="/admin/queue?site=${esc(s.id)}">Drafts</a></div>`;
+  const live = `<span class="live-dot"></span>`;
+  return adminShell(env, `/admin/s/${s.id}`, s.name, `${esc(s.beat)} · ${esc(s.base_url || "not mounted on a real domain yet (noindex)")}`,
+    `${s.base_url ? "" : '<p class="note info">This site is not mounted on its real domain, so Google cannot index it and traffic will stay near zero. Mount it, then set base_url in Site settings.</p>'}
+<section class="stats">${stat(`${live}Active now`, fmtN(x.live), "readers in the last 5 minutes")}${stat("Views today", fmtN(x.today), `${fmtN(x.week)} in the last 7 days`)}${stat("From Google News", fmtN(x.gn), "views, last 7 days")}${stat("Subscribers", fmtN(x.subs), `${fmtN(x.pub)} stories published`, `/admin/subscribers?site=${s.id}`)}</section>
+<section class="card"><div class="card-h"><h2>Traffic, last 14 days</h2><span class="small muted">first-party, bots excluded</span></div><div class="card-b">${trafficChart(days)}</div></section>
+<div class="split"><section class="card"><div class="card-h"><h2>Where readers come from</h2><span class="small muted">7 days</span></div><div class="card-b">${srcList ? `<ul class="srcs">${srcList}</ul>` : '<p class="empty"><b>No visits recorded yet.</b></p>'}</div></section>
+<section class="card"><div class="card-h"><h2>Live visits</h2><span class="small muted">refreshes every minute</span></div><div class="card-b">${hitRows ? `<ul class="feed">${hitRows}</ul>` : '<p class="empty"><b>Waiting for the first reader.</b></p>'}</div></section></div>
+<section class="card"><div class="card-h"><h2>Google News positions</h2><span class="small muted">US edition, checked every 30 min</span></div><div class="card-b">${rankRows ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Query</th><th>Position</th><th>Our story</th><th>Checked</th></tr></thead><tbody>${rankRows}</tbody></table></div>` : '<p class="empty"><b>Not checked yet.</b>The first check runs within 30 minutes.</p>'}</div></section>
+<div class="split"><section class="card"><div class="card-h"><h2>Top stories</h2><span class="small muted">7 days</span></div><div class="card-b">${topRows ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Page</th><th class="n">Views</th><th class="n">Google News</th></tr></thead><tbody>${topRows}</tbody></table></div>` : '<p class="empty"><b>No views yet.</b></p>'}</div></section>
+<section class="card"><div class="card-h"><h2>Latest drafts and stories</h2></div><div class="card-b">${recRows ? `<ul class="feed">${recRows}</ul>` : '<p class="empty"><b>No stories yet.</b></p>'}</div></section></div>`,
+    '<meta http-equiv="refresh" content="60">', actions);
+}
 
 async function adminPreview(req, env, id) {
   const post = await env.DB.prepare("SELECT * FROM posts WHERE id=?").bind(id).first();
-  if (!post) return new Response("Not found", { status: 404 });
+  if (!post) return null;
   const s = await getSite(env, post.site);
   const qc = parse(post.qc, {});
-  const dist = (await env.DB.prepare("SELECT at,channel,status,detail FROM distribution WHERE post_id=? ORDER BY id").bind(id).all()).results;
+  const dist = await qa(env, "SELECT at,channel,status,detail FROM distribution WHERE post_id=? ORDER BY id", id);
+  const g = qc.gates || [];
   const actions = post.status === "pending_review"
-    ? `<form class="inline" method="post" action="/admin/p/${post.id}/approve"><button class="btn sm">Approve and publish</button></form><form class="inline" method="post" action="/admin/p/${post.id}/reject"><button class="btn sm rej">Reject</button></form>`
-    : post.status === "published" ? `<form class="inline" method="post" action="/admin/p/${post.id}/unpublish"><button class="btn sm rej">Unpublish</button></form>` : "";
-  const banner = `<div class="prevbar"><a href="/admin" style="color:#fff">← Queue</a><b>${esc(post.status.replace("_", " "))}</b><span class="small">QC ${(qc.gates || []).filter((g) => g.pass).length}/${(qc.gates || []).length} · topic score ${esc(qc.score ?? "")}</span>${actions}</div>
-<details class="qc" open><summary><b>QC report</b> (check the image yourself: gate 7 is visual)</summary>${qcTable(qc)}</details>${distTable(dist)}`;
+    ? `<form class="il" method="post" action="/admin/p/${post.id}/approve"><button class="b pri">Approve and publish</button></form><form class="il" method="post" action="/admin/p/${post.id}/reject"><button class="b dng">Reject</button></form>`
+    : post.status === "published" ? `<a class="b sec" href="${esc(pubBase(s))}/${esc(post.slug)}" target="_blank" rel="noopener">${IC.ext}Live page</a><form class="il" method="post" action="/admin/p/${post.id}/unpublish"><button class="b dng">Unpublish</button></form>` : "";
+  const banner = `<div class="pv"><div class="pv-in"><a class="bk" href="/admin/queue?status=${esc(post.status)}">← Queue</a><span class="sep"></span><b>${esc(s.name)}</b><span class="tag ${post.status === "published" ? "ok" : post.status === "pending_review" ? "warn" : "bad"}">${esc(post.status.replace("_", " "))}</span><span class="gates">${g.map((x) => `<i class="${gateCls(x)}"></i>`).join("")}</span><span class="small">QC ${g.filter((x) => x.pass).length}/${g.length} · topic score ${esc(qc.score ?? "–")}</span><span class="grow"></span>${actions}</div></div>
+<details class="pv-qc"><summary>QC report and distribution <span class="small">(gate 7 is visual: check the image yourself)</span></summary>${qcTable(qc)}<h3>Distribution</h3>${distTable(dist)}</details>`;
   const html = renderArticle(req, s, { ...post, published_at: post.published_at || post.created_at }, [], { banner, noindex: true });
-  return new Response(html.replace("<style>", `<style>.prevbar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.prevbar form{display:inline}.prevbar .btn{background:#fff;color:#111}.prevbar .rej{background:#c62828;color:#fff}.qc{max-width:900px;margin:0 auto;padding:16px}.pass{color:#1a7f37}.fail{color:#c62828}.warn{color:#9a6700}`), { headers: { "content-type": "text/html; charset=utf-8" } });
+  return new Response(html.replace("<style>", `<link rel="stylesheet" href="${FONTS}"><style>${ADMIN_CSS}`), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" } });
 }
 
-const SITE_FIELDS = ["name", "domain", "accent", "accent_d", "ppd", "country", "lang", "hl", "gl", "range_hours", "feeds", "gnews", "keywords", "section", "beat", "cta_text", "cta_url", "cta_h", "cta_p", "enabled", "base_url", "editor", "corrections"];
+const SITE_FIELDS = ["name", "domain", "accent", "accent_d", "ppd", "country", "lang", "hl", "gl", "range_hours", "feeds", "gnews", "keywords", "section", "beat", "cta_text", "cta_url", "cta_h", "cta_p", "enabled", "base_url", "editor", "corrections", "from_email", "postal_address"];
+const FIELD_GROUPS = [
+  ["Identity", [["name", "Brand name"], ["domain", "Root domain"], ["section", "Nav label"], ["beat", "Beat (one phrase)", "w2"], ["accent", "Accent, light"], ["accent_d", "Accent, dark"], ["editor", "Named editor"], ["corrections", "Corrections email/URL"]]],
+  ["Publishing", [["enabled", "Enabled (1/0)"], ["ppd", "Posts per day"], ["range_hours", "Max source age (h)"], ["base_url", "Public base URL", "w2"], ["country", "Country"], ["lang", "Language"], ["hl", "Google hl"], ["gl", "Google gl"]]],
+  ["Sources (JSON arrays)", [["feeds", "RSS feeds", "w4 ta"], ["gnews", "Google News queries", "w4 ta"], ["keywords", "Relevance keywords", "w4 ta"]]],
+  ["Call to action", [["cta_text", "Button text"], ["cta_url", "Button URL"], ["cta_h", "Headline", "w2"], ["cta_p", "One honest sentence", "w4"]]],
+  ["Email sender", [["from_email", "From address (verified domain)", "w2"], ["postal_address", "Postal address (CAN-SPAM)", "w2"]]],
+];
 async function adminSites(env, msg = "") {
   const sites = await allSites(env);
-  const forms = sites.map((s) => `<section style="border-top:1px solid var(--s-line);padding:18px 0"><h3 style="margin:0 0 10px"><span class="pill" style="border-color:${esc(s.accent)}">${esc(s.id)}</span> ${esc(s.name)}</h3>
-<form method="post" action="/admin/sites/${esc(s.id)}"><div class="tw"><table><tbody>${SITE_FIELDS.map((f) => `<tr><th><label for="${s.id}-${f}">${f}</label></th><td><input id="${s.id}-${f}" name="${f}" value="${esc(s[f])}" style="width:100%"></td></tr>`).join("")}
-<tr><th>require_approval</th><td>On (locked)</td></tr></tbody></table></div><button class="btn sm">Save ${esc(s.name)}</button></form></section>`).join("");
-  return adminShell("AutoBlog sites", `<main class="adm"><h1>Site settings</h1><nav class="top"><a href="/admin">← Queue</a></nav>${msg ? `<p class="pass">${esc(msg)}</p>` : ""}
-<p class="muted small">ppd = posts per day. range_hours = how fresh every source must be. feeds / gnews / keywords are JSON arrays. Leave base_url empty to keep pages noindex on workers.dev; set it only after the site is mounted on the real domain.</p>${forms}</main>`);
+  const forms = sites.map((s, i) => `<details class="card site-card"${i === 0 && !msg ? "" : ""}><summary><span class="swatch" style="background:${esc(s.accent)}"></span><b>${esc(s.name)}</b><span class="mono small muted">${esc(s.id)}</span><span class="tag ${s.enabled ? "ok" : "bad"}">${s.enabled ? "Enabled" : "Off"}</span><span class="small muted">${esc(s.base_url || "not mounted")}</span><span class="chev">›</span></summary>
+<form method="post" action="/admin/sites/${esc(s.id)}" class="card-b">${FIELD_GROUPS.map(([leg, fs]) => `<fieldset class="fs"><legend>${leg}</legend><div class="grid">${fs.map(([f, l, c = ""]) => `<label class="${c.replace("ta", "").trim()}">${l}${c.includes("ta") ? `<textarea name="${f}" rows="3" spellcheck="false">${esc(s[f])}</textarea>` : `<input name="${f}" value="${esc(s[f])}"${f.startsWith("accent") ? ' class="colr"' : ""}>`}</label>`).join("")}</div></fieldset>`).join("")}
+<p class="help">Approval before publishing is locked on for every site.</p><div class="save"><button class="b pri">Save ${esc(s.name)}</button></div></form></details>`).join("");
+  return adminShell(env, "/admin/sites", "Site settings", "Every attribute of every newsroom. Leave base_url empty until the site is mounted on its real domain.",
+    `${msg ? `<p class="note ok">${esc(msg)}</p>` : ""}<div class="stack">${forms}</div>`);
 }
 
-async function adminSubscribers(env) {
-  const rows = (await env.DB.prepare("SELECT site, COUNT(*) n, MAX(created_at) last FROM subscribers GROUP BY site").all()).results;
-  return adminShell("Subscribers", `<main class="adm"><h1>Subscribers</h1><nav class="top"><a href="/admin">← Queue</a></nav><p class="muted">Stored only. No newsletter is sent until a sending provider is connected.</p><table><tbody>${rows.map((r) => `<tr><td>${esc(r.site)}</td><td>${r.n}</td><td class="small">${esc(fmtET(r.last))}</td></tr>`).join("") || '<tr><td class="muted">None yet.</td></tr>'}</tbody></table></main>`);
+async function adminSubscribers(req, env) {
+  const site = new URL(req.url).searchParams.get("site") || "";
+  const sites = await allSites(env);
+  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const agg = Object.fromEntries((await qa(env, "SELECT site, SUM(COALESCE(status,'active')='active') a, SUM(status='unsubscribed') u, SUM(created_at>?) w, MAX(created_at) last FROM subscribers GROUP BY site", dayISO(6))).map((r) => [r.site, r]));
+  const rows = await qa(env, `SELECT rowid id, site, email, created_at, COALESCE(status,'active') status FROM subscribers${site ? " WHERE site=?" : ""} ORDER BY created_at DESC LIMIT 300`, ...(site ? [site] : []));
+  const tiles = sites.map((s) => { const a = agg[s.id] || {}; return `<a class="stat" href="/admin/subscribers?site=${esc(s.id)}"${site === s.id ? ' aria-current="page"' : ""}><span class="k"><i class="dot" style="background:${esc(s.accent)}"></i>${esc(s.name)}</span><span class="v">${fmtN(a.a)}</span><span class="s">+${fmtN(a.w)} this week${a.u ? ` · ${fmtN(a.u)} unsubscribed` : ""}</span></a>`; }).join("");
+  const tr = rows.map((r) => `<tr><td>${esc(r.email)}</td><td><i class="dot" style="background:${esc(byId[r.site]?.accent || "#888")}"></i> ${esc(byId[r.site]?.name || r.site)}</td><td><span class="tag ${r.status === "active" ? "ok" : "bad"}">${esc(r.status)}</span></td><td class="small">${esc(fmtET(r.created_at))}</td></tr>`).join("");
+  return adminShell(env, "/admin/subscribers", "Subscribers", "Every newsletter signup from every site, stored in one database.",
+    `<section class="stats">${tiles}</section><section class="card"><div class="card-h"><h2>${site ? esc(byId[site]?.name || site) : "All sites"}</h2><div class="acts">${site ? '<a class="b sec sm" href="/admin/subscribers">All sites</a>' : ""}<a class="b sec sm" href="/admin/subscribers.csv${site ? `?site=${esc(site)}` : ""}">Export CSV</a></div></div>
+${tr ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Email</th><th>Site</th><th>Status</th><th>Joined</th></tr></thead><tbody>${tr}</tbody></table></div>` : '<p class="empty"><b>No subscribers yet.</b>Signups from every site\'s newsletter box land here.</p>'}</section>`);
+}
+
+async function subscribersCsv(req, env) {
+  const site = new URL(req.url).searchParams.get("site") || "";
+  const rows = await qa(env, `SELECT site, email, created_at, COALESCE(status,'active') status FROM subscribers${site ? " WHERE site=?" : ""} ORDER BY site, created_at`, ...(site ? [site] : []));
+  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  return new Response(["site,email,created_at,status", ...rows.map((r) => [r.site, r.email, r.created_at, r.status].map(cell).join(","))].join("\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="subscribers${site ? "-" + site : ""}.csv"` } });
+}
+
+async function adminInquiries(env) {
+  const sites = Object.fromEntries((await allSites(env)).map((s) => [s.id, s]));
+  const rows = await qa(env, "SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 200");
+  const list = rows.map((r) => `<li class="row"><i class="bar" style="background:${esc(sites[r.site]?.accent || "#888")}"></i><div><div class="meta"><b>${esc(sites[r.site]?.name || r.site)}</b> · <span class="tag ${r.kind === "ad" ? "warn" : "ok"}">${r.kind === "ad" ? "Advertising" : "Article submission"}</span> · ${esc(fmtET(r.created_at))}</div>
+<p class="t">${esc(r.name)}${r.company ? ` · ${esc(r.company)}` : ""}</p><p class="d">${esc(r.message)}</p>${r.link ? `<p class="small mono">${esc(r.link)}</p>` : ""}</div><div class="acts"><span class="mono small">${esc(r.email)}</span></div></li>`).join("");
+  return adminShell(env, "/admin/inquiries", "Inquiries", "Article submissions and advertising requests from every site's Write or advertise page.",
+    `<section class="card">${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>No inquiries yet.</b></p>'}</section>`);
+}
+
+// ---------- traffic + Google News ----------
+const BOT_RE = /bot|crawl|spider|slurp|preview|headless|lighthouse|monitor|curl|wget|python|fetch/i;
+function srcOf(ref, host) {
+  let h = "";
+  try { h = new URL(ref).host; } catch { return "direct"; }
+  if (h === host) return "internal";
+  if (/news\.google\./.test(h)) return "gnews";
+  if (/(^|\.)google\./.test(h)) return "google";
+  if (/bing\.|duckduckgo\.|yahoo\.|ecosia\.|brave\.|search\./.test(h)) return "search";
+  if (/facebook\.|fb\.|t\.co$|twitter\.|x\.com$|linkedin\.|lnkd\.|reddit\.|instagram\.|threads\.|youtube\./.test(h)) return "social";
+  if (/mail\.|outlook\./.test(h)) return "direct";
+  return "other";
+}
+async function recordHit(req, env) {
+  if (BOT_RE.test(req.headers.get("user-agent") || "")) return new Response(null, { status: 204 });
+  const b = parse(await req.text(), {});
+  const s = b.s && (await getSite(env, String(b.s).slice(0, 8)));
+  if (!s) return new Response(null, { status: 204 });
+  const at = now();
+  const host = s.base_url ? new URL(s.base_url).host : new URL(WORKER_ORIGIN).host;
+  let refHost = ""; try { refHost = new URL(b.r).host; } catch {}
+  await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country) VALUES (?,?,?,?,?,?,?)")
+    .bind(s.id, at.slice(0, 10), at, String(b.p || "/").slice(0, 300), srcOf(b.r, host), refHost.slice(0, 120), req.cf?.country || "").run();
+  return new Response(null, { status: 204 });
+}
+const BEACON = (s) => `<script>try{navigator.sendBeacon(${JSON.stringify(pubBase(s) + "/hit")},JSON.stringify({s:${JSON.stringify(s.id)},p:location.pathname,r:document.referrer}))}catch(e){}</script>`;
+
+async function rankCheck(env) {
+  const at = now();
+  for (const s of await allSites(env)) {
+    if (!s.enabled) continue;
+    const host = (s.base_url ? new URL(s.base_url).host : s.domain || "").replace(/^www\./, "");
+    const posts = await qa(env, "SELECT id,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 80", s.id);
+    const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+    const byTitle = Object.fromEntries(posts.map((p) => [norm(p.title), p]));
+    for (const q of parse(s.gnews, []).slice(0, 4)) {
+      let found = null;
+      try {
+        const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`, { headers: { "user-agent": "Mozilla/5.0 AutoBlog rank check" } });
+        const xml = await r.text();
+        const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 100);
+        items.some((m, i) => {
+          const title = (m[1].match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "";
+          const src = (m[1].match(/<source url="([^"]+)"/) || [])[1] || "";
+          const bare = title.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/\s+-\s+[^-]+$/, "");
+          const post = byTitle[norm(bare)];
+          if ((host && src.includes(host)) || post) { found = { position: i + 1, title: bare.slice(0, 200), post_id: post?.id || null }; return true; }
+          return false;
+        });
+      } catch { continue; }
+      await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id) VALUES (?,?,?,?,?,?)")
+        .bind(s.id, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null).run();
+    }
+  }
+  await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
+  await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+}
+
+// ---------- email ----------
+const unsubToken = async (env, id) => (await hmac(env, `unsub|${id}`)).slice(0, 32);
+const unsubUrl = async (env, id) => `${WORKER_ORIGIN}/unsubscribe?u=${id}&t=${await unsubToken(env, id)}`;
+
+async function emailPosts(env, ids) {
+  if (!ids.length) return [];
+  const rows = await qa(env, `SELECT id,slug,title,dek,image_id,published_at,data FROM posts WHERE id IN (${ids.map(() => "?").join(",")}) AND status='published'`, ...ids);
+  return ids.map((i) => rows.find((r) => r.id === i)).filter(Boolean);
+}
+
+function emailHtml(s, kind, posts, unsub = "#") {
+  const base = pubBase(s), ac = s.accent || "#1d5bd6";
+  const date = fmtET(now(), { dateStyle: "full" }).replace(" ET", "");
+  const F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
+  const SF = "font-family:Georgia,'Times New Roman',serif";
+  const imgSrc = (p) => (p.image_id ? `${WORKER_ORIGIN}/img/${p.image_id}` : "");
+  const story = (p, lead) => {
+    const d = parse(p.data, {});
+    const url = `${base}/${p.slug}`;
+    const tk = (d.takeaways || []).slice(0, 3);
+    return `<tr><td style="padding:${lead ? "0 0 28px" : "22px 0"};${lead ? "" : "border-top:1px solid #e6e6e6"}">
+${lead && imgSrc(p) ? `<a href="${esc(url)}"><img src="${imgSrc(p)}" width="560" alt="" style="display:block;width:100%;max-width:560px;height:auto;border-radius:8px;margin:0 0 16px"></a>` : ""}
+<a href="${esc(url)}" style="${SF};font-size:${lead ? 26 : 20}px;line-height:1.25;font-weight:700;color:#111;text-decoration:none">${esc(p.title)}</a>
+<p style="${F};font-size:15px;line-height:1.55;color:#444;margin:8px 0 0">${esc(p.dek || "")}</p>
+${lead && tk.length ? `<ul style="${F};font-size:15px;line-height:1.55;color:#333;margin:12px 0 0;padding-left:20px">${tk.map((t) => `<li style="margin:0 0 4px">${esc(t)}</li>`).join("")}</ul>` : ""}
+<p style="margin:12px 0 0"><a href="${esc(url)}" style="${F};font-size:14px;font-weight:700;color:${esc(ac)};text-decoration:none">Read the full story →</a></p></td></tr>`;
+  };
+  const intro = kind === "welcome"
+    ? `<tr><td style="padding:0 0 24px"><p style="${SF};font-size:28px;line-height:1.2;font-weight:700;color:#111;margin:0">Welcome to the ${esc(s.name)} Brief.</p>
+<p style="${F};font-size:16px;line-height:1.6;color:#333;margin:12px 0 0">Thanks for signing up. You'll get the stories that matter on ${esc(s.beat)}, each one checked against at least three independent sources and reviewed by an editor before it goes out.</p>
+${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:24px 0 0">Catch up on the latest</p>` : ""}</td></tr>`
+    : `<tr><td style="padding:0 0 20px"><p style="${F};font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:0">${posts.length > 1 ? `${posts.length} stories today` : "Today's story"}</p></td></tr>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(s.name)} Brief</title></head>
+<body style="margin:0;padding:0;background:#f3f3f1"><div style="display:none;max-height:0;overflow:hidden">${esc(posts[0]?.dek || `The ${s.name} Brief`)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f3f1"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
+<tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
+<tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
+<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0">${esc(s.name)} news is written with AI assistance from at least three independent sources and approved by ${esc(s.editor || "our editor")} before publication. It is not financial or professional advice.</p>
+<p style="${F};font-size:13px;line-height:1.6;color:#666;margin:10px 0 0"><a href="${esc(base)}/" style="color:#666">${esc(base.replace(/^https?:\/\//, ""))}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
+<p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+async function queueWelcome(env, s, email) {
+  const latest = await qa(env, "SELECT id FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 3", s.id);
+  await env.DB.prepare("INSERT INTO campaigns (site, kind, to_email, subject, post_ids, status, created_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(s.id, "welcome", email, `Welcome to the ${s.name} Brief`, JSON.stringify(latest.map((r) => r.id)), "held", now()).run();
+}
+async function queueBrief(env, id) {
+  const p = await q1(env, "SELECT id, site, title FROM posts WHERE id=? AND status='published'", id);
+  if (!p) return;
+  const s = await getSite(env, p.site);
+  const c = await q1(env, "SELECT * FROM campaigns WHERE site=? AND kind='brief' AND status='held' AND substr(created_at,1,10)=? ORDER BY id DESC", p.site, dayISO());
+  if (c) {
+    const ids = [...new Set([...parse(c.post_ids, []), p.id])];
+    const lead = (await q1(env, "SELECT title FROM posts WHERE id=?", ids[0]))?.title || p.title;
+    await env.DB.prepare("UPDATE campaigns SET post_ids=?, subject=? WHERE id=?").bind(JSON.stringify(ids), `${lead}${ids.length > 1 ? ` + ${ids.length - 1} more` : ""}`, c.id).run();
+  } else {
+    await env.DB.prepare("INSERT INTO campaigns (site, kind, to_email, subject, post_ids, status, created_at) VALUES (?,?,?,?,?,?,?)")
+      .bind(p.site, "brief", "", p.title, JSON.stringify([p.id]), "held", now()).run();
+  }
+}
+const senderReady = (env, s) => !!(env.RESEND_API_KEY && s.from_email && s.postal_address);
+
+async function sendCampaign(env, c) {
+  const s = await getSite(env, c.site);
+  if (!senderReady(env, s)) return "Sending is not connected for this site. Add RESEND_API_KEY and set from_email and postal_address in Site settings.";
+  const posts = await emailPosts(env, parse(c.post_ids, []));
+  const subs = c.kind === "welcome"
+    ? await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND email=? AND COALESCE(status,'active')='active'", c.site, c.to_email)
+    : await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND COALESCE(status,'active')='active'", c.site);
+  if (!subs.length) return "No active recipients.";
+  let sent = 0;
+  for (let i = 0; i < subs.length; i += 100) {
+    const batch = await Promise.all(subs.slice(i, i + 100).map(async (r) => {
+      const u = await unsubUrl(env, r.id);
+      return { from: `${s.name} <${s.from_email}>`, to: [r.email], subject: c.subject, html: emailHtml(s, c.kind, posts, u), headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } };
+    }));
+    const res = await fetch("https://api.resend.com/emails/batch", { method: "POST", headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" }, body: JSON.stringify(batch) });
+    if (!res.ok) return `Provider error ${res.status}: ${(await res.text()).slice(0, 200)}`;
+    sent += batch.length;
+  }
+  await env.DB.prepare("UPDATE campaigns SET status='sent', sent_at=?, sent_count=? WHERE id=?").bind(now(), sent, c.id).run();
+  return "";
+}
+
+async function adminEmails(req, env) {
+  const status = new URL(req.url).searchParams.get("status") || "held";
+  const sites = await allSites(env);
+  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const counts = Object.fromEntries((await qa(env, "SELECT status, COUNT(*) n FROM campaigns GROUP BY status")).map((r) => [r.status, r.n]));
+  const rows = await qa(env, "SELECT * FROM campaigns WHERE status=? ORDER BY id DESC LIMIT 150", status);
+  const chips = [["held", "Waiting to send"], ["sent", "Sent"], ["discarded", "Discarded"]].map(([t, l]) => `<a class="chip" href="/admin/emails?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
+  const ready = sites.filter((s) => senderReady(env, s));
+  const note = env.RESEND_API_KEY
+    ? (ready.length === sites.length ? "" : `<p class="note info">Sending is ready for ${ready.length ? ready.map((s) => esc(s.name)).join(", ") : "no sites yet"}. Each site needs a verified from_email and a postal_address in Site settings.</p>`)
+    : '<p class="note info"><b>Connect a provider to send.</b> Welcome emails and daily briefs are built and held here automatically. To send them, add a Resend API key as the RESEND_API_KEY Worker secret, verify each sending domain, and set from_email and postal_address per site. Nothing sends without your click.</p>';
+  const list = rows.map((c) => { const s = byId[c.site] || { name: c.site, accent: "#888" }; const n = parse(c.post_ids, []).length; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · <span class="tag ${c.kind === "welcome" ? "ok" : "warn"}">${c.kind === "welcome" ? "Welcome" : "Daily brief"}</span> · ${esc(ago(c.created_at))}${c.sent_at ? ` · sent to ${fmtN(c.sent_count)}` : ""}</div>
+<a class="t" href="/admin/emails/${c.id}">${esc(c.subject)}</a><p class="d">${c.kind === "welcome" ? `To ${esc(c.to_email)}` : "To all active subscribers"} · ${n} ${n === 1 ? "story" : "stories"}</p></div><div class="acts"><a class="b sec sm" href="/admin/emails/${c.id}">Preview</a></div></li>`; }).join("");
+  return adminShell(env, "/admin/emails", "Emails", "A welcome email for every new subscriber, and one curated brief per site per day as stories are approved.",
+    `${note}<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Emails appear as people subscribe and stories are approved.</p>'}</section>`);
+}
+
+async function adminEmail(req, env, id, msg = "") {
+  const c = await q1(env, "SELECT * FROM campaigns WHERE id=?", id);
+  if (!c) return null;
+  const s = await getSite(env, c.site);
+  const posts = await emailPosts(env, parse(c.post_ids, []));
+  const recips = c.kind === "welcome" ? 1 : (await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND COALESCE(status,'active')='active'", c.site))?.n || 0;
+  const ready = senderReady(env, s);
+  const acts = c.status === "held" ? `<div class="acts"><form class="il" method="post" action="/admin/emails/${c.id}/discard"><button class="b sec">Discard</button></form><form class="il" method="post" action="/admin/emails/${c.id}/send"><button class="b pri"${ready ? "" : " disabled"} title="${ready ? "" : "Connect a provider to send"}">Send to ${fmtN(recips)}</button></form></div>` : "";
+  return adminShell(env, "/admin/emails", c.subject, `${esc(s.name)} · ${c.kind === "welcome" ? `welcome email to ${esc(c.to_email)}` : "daily brief"} · ${esc(c.status)}${c.sent_at ? ` ${esc(fmtET(c.sent_at))} to ${fmtN(c.sent_count)}` : ""}`,
+    `${msg ? `<p class="note bad">${esc(msg)}</p>` : ""}${ready || c.status !== "held" ? "" : '<p class="note info">Connect a provider to send: RESEND_API_KEY secret plus from_email and postal_address for this site.</p>'}
+<section class="card"><div class="card-h"><h2>Preview</h2><span class="small muted">${posts.length} ${posts.length === 1 ? "story" : "stories"}</span></div><iframe class="mailpv" title="Email preview" sandbox="" srcdoc="${esc(emailHtml(s, c.kind, posts))}"></iframe></section>`, "", acts);
+}
+
+async function unsubscribePage(req, env) {
+  const url = new URL(req.url);
+  const id = Number(url.searchParams.get("u")), t = url.searchParams.get("t") || "";
+  const row = id && safeEq(t, await unsubToken(env, id)) ? await q1(env, "SELECT rowid id, site, email, COALESCE(status,'active') status FROM subscribers WHERE rowid=?", id) : null;
+  const page = (s, h, p, form = "") => new Response(shell({ s: s || { accent: "#1d5bd6", accent_d: "#7aa7ff" }, title: h, noindex: true, body: `<main id="main" style="max-width:560px;margin:12vh auto;padding:0 16px;font-family:'Public Sans',sans-serif"><h1 style="font-family:'Source Serif 4',serif">${esc(h)}</h1><p>${p}</p>${form}</main>` }), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" } });
+  if (!row) return page(null, "Link not valid", "This unsubscribe link is incomplete or expired. Reply to any email and we'll remove you by hand.");
+  const s = await getSite(env, row.site);
+  if (req.method === "POST") {
+    await env.DB.prepare("UPDATE subscribers SET status='unsubscribed' WHERE rowid=?").bind(id).run();
+    return page(s, "You're unsubscribed", `${esc(row.email)} will no longer receive the ${esc(s?.name || "")} Brief.`);
+  }
+  if (row.status !== "active") return page(s, "Already unsubscribed", `${esc(row.email)} is not on the ${esc(s?.name || "")} list.`);
+  return page(s, `Unsubscribe from the ${s?.name || ""} Brief?`, `We'll stop sending to ${esc(row.email)}.`, `<form method="post"><button class="btn">Unsubscribe</button></form>`);
 }
 
 // ---------- router ----------
@@ -362,6 +713,11 @@ async function handle(req, env, ctx) {
   let p = url.pathname;
   const m = req.method;
   const html = (h, status = 200, extra = {}) => new Response(h, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
+  const go = (loc) => new Response(null, { status: 303, headers: { location: loc } });
+
+  // first-party page-view beacon (any host) and one-click unsubscribe (public)
+  if (m === "POST" && /\/hit$/.test(p)) return recordHit(req, env);
+  if (p === "/unsubscribe" || p.endsWith("/unsubscribe")) return unsubscribePage(req, env);
 
   // Real domains (base_url like https://leapsdesk.com/news) map onto the internal /news/<id>/ routes.
   // Admin and the pipeline API answer on workers.dev only.
@@ -438,15 +794,30 @@ async function handle(req, env, ctx) {
     const exp = Date.now() + 7 * 864e5;
     return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": `ab_admin=${exp}.${await hmac(env, `admin|${exp}`)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800` } });
   }
+  if (p === "/admin/logout" && m === "POST") return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": "ab_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" } });
   if (p === "/admin" || p.startsWith("/admin/")) {
     if (!(await adminOk(req, env))) return html(loginPage(), 401, { "x-robots-tag": "noindex" });
+    const nf = () => html("Not found", 404);
     if (p === "/admin") return html(await adminHome(req, env));
+    if (p === "/admin/queue") return html(await adminQueue(req, env));
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
-    if (p === "/admin/subscribers") return html(await adminSubscribers(env));
-    if (p === "/admin/inquiries") {
-      await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
-      const rows = (await env.DB.prepare("SELECT * FROM inquiries ORDER BY id DESC LIMIT 200").all()).results;
-      return html(adminShell("Submissions", `<main class="adm"><h1>Article and ad submissions</h1><nav class="top"><a href="/admin">← Queue</a></nav><table><tbody>${rows.map((r) => `<tr><td>${esc(r.site)}</td><td><span class="pill">${r.kind === "ad" ? "Ad" : "Article"}</span></td><td><b>${esc(r.name)}</b><br><a href="mailto:${esc(r.email)}">${esc(r.email)}</a>${r.company ? `<br>${esc(r.company)}` : ""}${r.link ? `<br><a href="${esc(r.link)}" rel="nofollow noopener" target="_blank">${esc(r.link)}</a>` : ""}</td><td class="small" style="white-space:pre-wrap">${esc(r.message)}</td><td class="small">${esc(fmtET(r.created_at))}</td></tr>`).join("") || '<tr><td class="muted">None yet.</td></tr>'}</tbody></table></main>`));
+    if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
+    if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
+    if (p === "/admin/inquiries") return html(await adminInquiries(env));
+    if (p === "/admin/emails") return html(await adminEmails(req, env));
+    let em = p.match(/^\/admin\/s\/([a-z0-9]+)$/);
+    if (em) { const h = await adminSite(req, env, em[1]); return h ? html(h) : nf(); }
+    em = p.match(/^\/admin\/emails\/(\d+)$/);
+    if (em) { const h = await adminEmail(req, env, Number(em[1])); return h ? html(h) : nf(); }
+    em = p.match(/^\/admin\/emails\/(\d+)\/(send|discard)$/);
+    if (em && m === "POST") {
+      const id = Number(em[1]);
+      const c = await env.DB.prepare("SELECT * FROM campaigns WHERE id=?").bind(id).first();
+      if (!c) return nf();
+      if (em[2] === "discard") { await env.DB.prepare("UPDATE campaigns SET status='discarded' WHERE id=? AND status='held'").bind(id).run(); return go("/admin/emails"); }
+      if (c.status !== "held") return go(`/admin/emails/${id}`);
+      const err = await sendCampaign(env, c);
+      return err ? html(await adminEmail(req, env, id, err), 400) : go(`/admin/emails/${id}`);
     }
     let mm = p.match(/^\/admin\/sites\/([a-z0-9]+)$/);
     if (mm && m === "POST") {
@@ -469,11 +840,11 @@ async function handle(req, env, ctx) {
       const [id, act] = [Number(mm[1]), mm[2]];
       if (act === "approve") {
         const r = await env.DB.prepare("UPDATE posts SET status='published', published_at=?, updated_at=? WHERE id=? AND status='pending_review'").bind(now(), now(), id).run();
-        if (r.meta?.changes) ctx.waitUntil(distribute(req, env, id));
+        if (r.meta?.changes) { ctx.waitUntil(distribute(req, env, id)); ctx.waitUntil(queueBrief(env, id).catch(() => {})); }
       }
       if (act === "reject") await env.DB.prepare("UPDATE posts SET status='rejected', updated_at=? WHERE id=? AND status='pending_review'").bind(now(), id).run();
       if (act === "unpublish") await env.DB.prepare("UPDATE posts SET status='pending_review', updated_at=? WHERE id=? AND status='published'").bind(now(), id).run();
-      return new Response(null, { status: 303, headers: { location: req.headers.get("referer")?.includes("/admin/p/") && act !== "reject" ? `/admin/p/${id}` : "/admin" } });
+      return new Response(null, { status: 303, headers: { location: req.headers.get("referer")?.includes("/admin/p/") && act !== "reject" ? `/admin/p/${id}` : "/admin/queue" } });
     }
     return html("Not found", 404);
   }
@@ -484,7 +855,8 @@ async function handle(req, env, ctx) {
     const email = String(f.get("email") || "").trim().toLowerCase();
     const s = await getSite(env, String(f.get("site") || ""));
     if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check your email address", body: `<main class="idx"><h1>That email address doesn't look right.</h1><p><a href="javascript:history.back()">Go back</a></p></main>`, noindex: true }), 400);
-    await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at) VALUES (?,?,?)").bind(s.id, email, now()).run();
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status) VALUES (?,?,?,'active')").bind(s.id, email, now()).run();
+    if (ins.meta?.changes) ctx.waitUntil(queueWelcome(env, s, email).catch(() => {}));
     const base = siteBase(req, s);
     return html(shell({ s, title: "You're subscribed", noindex: true, body: `${header(s, base)}<main class="idx"><h1>You're on the list.</h1><p class="dek">The ${esc(s.name)} Daily Brief will reach ${esc(email)} once it launches.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
   }
@@ -509,7 +881,7 @@ async function handle(req, env, ctx) {
     if (rest === "") {
       const page = Math.min(500, Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1));
       if (url.searchParams.get("partial") === "1") return html(await renderIndex(req, env, s, page, true), 200, { "x-robots-tag": "noindex" });
-      return html(await renderIndex(req, env, s, page), 200, robots);
+      return html((await renderIndex(req, env, s, page)).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
     if (rest === "feed.xml") return renderFeed(req, env, s);
     if (rest === "contribute") {
@@ -529,7 +901,7 @@ async function handle(req, env, ctx) {
     if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
     const related = (await env.DB.prepare("SELECT slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 3").bind(s.id, post.id).all()).results;
     const next = await env.DB.prepare("SELECT slug,title FROM posts WHERE site=? AND status='published' AND published_at<? ORDER BY published_at DESC LIMIT 1").bind(s.id, post.published_at).first();
-    return html(renderArticle(req, s, post, related, { next }), 200, robots);
+    return html(renderArticle(req, s, post, related, { next }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
   }
   if (p === "/") {
     const sites = await allSites(env);
@@ -543,4 +915,5 @@ export default {
     try { return await handle(req, env, ctx); }
     catch (e) { return json({ error: String(e?.message || e) }, 500); }
   },
+  async scheduled(ev, env, ctx) { ctx.waitUntil(rankCheck(env)); },
 };

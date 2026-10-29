@@ -425,7 +425,8 @@ SHOP = (',\n "shop": {"shape": "round|oval|emerald|cushion|pear|princess|radiant
 
 AUDIENCE = {"bp": "small-business owners and e-commerce brands running Meta ads",
             "ld": "retail investors who trade long-dated options",
-            "cb": "people shopping for diamonds and fine jewelry"}
+            "cb": "people shopping for diamonds and fine jewelry",
+            "cr": "US crypto investors and builders who want the news fast and straight (report facts only: no price predictions, no buy or sell calls, no token promotion)"}
 
 
 def extract_json(t):
