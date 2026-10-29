@@ -1247,7 +1247,7 @@ def gnews_ranks(n=60):
 
 def reimage(site=None):
     """Give every held draft a better image: a licensed photo when a person is named, otherwise up to 10 tries for a clean
-    5/5 scene. A new image replaces the old one only when it passes outright and fits the story better; the Worker then
+    5/5 scene. A new image replaces the old one when it is not a fail and fits the story better (a warn is recorded as a warn); the Worker then
     re-scores the draft and publishes it if every gate now clears."""
     for p in api("/api/pending"):
         if site and p["site"] != site:
@@ -1257,10 +1257,11 @@ def reimage(site=None):
         if "Licensed photo" in g7.get("detail", ""):
             continue
         m = re.search(r"relevance (\d)/5", g7.get("detail", ""))
-        old = int(m.group(1)) if m and g7.get("pass") and not g7.get("warn") else 0
-        if old >= 5:
+        old = int(m.group(1)) if m and g7.get("pass") else 0
+        old_clean = bool(g7.get("pass")) and not g7.get("warn")
+        if old >= 5 and old_clean:
             continue
-        print(f"[{p['site']}] #{p['id']} {p['title'][:80]} (image now {old or 'weak'}/5)")
+        print(f"[{p['site']}] #{p['id']} {p['title'][:80]} (image now {old or 'weak'}/5{'' if old_clean else ', warn'})")
         gate, extra = None, {}
         pp = person_photo(d)
         if pp:
@@ -1279,11 +1280,16 @@ def reimage(site=None):
                 print(f"  image failed: {e}")
                 continue
             rel = int(v.get("relevance") or 0)
-            if status != "pass" or rel <= old:
+            # a fail is never kept; otherwise the new image wins on relevance, and on a tie a clean pass beats a warn
+            if status == "fail" or (rel, status == "pass") <= (old, old_clean):
                 print(f"  kept the old image (best new try: {status}, relevance {rel}/5)")
                 continue
             extra = {"image_prompt": d["image_prompt"], "image_check": d["image_check"]}
-            gate = {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); vision check: {v.get('describe', 'no description')} relevance {rel}/5, {n} tr{'y' if n == 1 else 'ies'}"}
+            seen = f"vision check: {v.get('describe', 'no description')} relevance {rel}/5, {n} tr{'y' if n == 1 else 'ies'}"
+            if status == "warn":
+                gate = {"name": "7 Image", "pass": True, "warn": True, "detail": f"Best of {n} tries, no people, minor issue: {', '.join(why)}; {seen}"}
+            else:
+                gate = {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); {seen}"}
         r = api(f"/api/drafts/{p['id']}/image", {"image_id": iid, "gate": gate, "data": extra})
         print(f"  new image #{iid}: {gate['detail'][:120]} -> score {r['score']}, {r['status']}")
 
