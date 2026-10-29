@@ -176,6 +176,125 @@ def cluster(items, recent):
     return sorted(out, key=lambda c: c["score"], reverse=True)
 
 
+# ---------- search demand (free: Google Trends daily RSS + Google autocomplete) ----------
+_CACHE = {}
+
+
+def trending(geo="US"):
+    """Today's trending searches: [{term, traffic, toks}] including the news headlines Google attaches to each."""
+    if geo in _CACHE:
+        return _CACHE[geo]
+    out = []
+    try:
+        root = ET.fromstring(http(f"https://trends.google.com/trending/rss?geo={geo}", timeout=15))
+        for it in root.iter("item"):
+            term = (it.findtext("title") or "").strip()
+            tr = next((x.text for x in it if local(x.tag) == "approx_traffic"), "") or ""
+            heads = " ".join(y.text or "" for x in it if local(x.tag) == "news_item" for y in x if local(y.tag) == "news_item_title")
+            out.append({"term": term, "traffic": int(re.sub(r"\D", "", tr) or 0), "toks": toks(term), "news": toks(heads)})
+    except Exception as e:
+        print(f"  trends fail {geo}: {type(e).__name__}")
+    _CACHE[geo] = out
+    return out
+
+
+def suggest(q):
+    """What people type after q in Google search (US English)."""
+    if ("s", q) in _CACHE:
+        return _CACHE[("s", q)]
+    try:
+        r = json.loads(http("https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=us&q=" + urllib.parse.quote(q), timeout=10))
+        out = [x for x in r[1] if isinstance(x, str)]
+    except Exception:
+        out = []
+    _CACHE[("s", q)] = out
+    return out
+
+
+def seeds(c):
+    """Two or three search-style seed phrases from the words the cluster's headlines share most, kept in headline order."""
+    freq = {}
+    for i in c["items"]:
+        for w in toks(i["title"]):
+            if not re.fullmatch(r"[\d$%]+", w):
+                freq[w] = freq.get(w, 0) + 1
+    top = [w for w, n in sorted(freq.items(), key=lambda x: -x[1]) if n >= 2][:4]
+    lead = c["items"][0]["title"].lower()
+    order = lambda ws: " ".join(sorted(ws, key=lambda w: lead.find(w) if w in lead else 99))
+    out = [order(top[:2]), top[0] if top else "", order(top[:3])]
+    return [x for i, x in enumerate(out) if x and x not in out[:i]]
+
+
+def demand(c, geo="US"):
+    """Score how much people are searching for this story right now, and pick the keyword the headline should lead with."""
+    hit = None
+    for t in trending(geo):
+        if t["toks"] and (t["toks"] <= c["tokens"] or len(t["news"] & c["seed"]) >= 3):
+            hit = t if not hit or t["traffic"] > hit["traffic"] else hit
+    rel, kw = [], ""
+    for q in seeds(c)[:2]:
+        sug = [x for x in suggest(q) if len(toks(x) & c["tokens"]) >= min(2, len(toks(x)))]
+        rel += [x for x in sug if x not in rel]
+        if sug and not kw:
+            kw = q
+    if hit:
+        kw = hit["term"]
+    boost = (min(8, round(math.log10(max(10, hit["traffic"])) * 2, 1)) if hit else 0) + min(4, len(rel) * 0.4)
+    return {"keyword": kw, "trend": hit["term"] if hit else "", "traffic": hit["traffic"] if hit else 0, "related": rel[:8], "boost": round(boost, 2)}
+
+
+def rank_by_demand(cl, geo="US", n=8):
+    """Re-rank the top candidates by publisher coverage plus live search demand."""
+    for c in cl[:n]:
+        c["demand"] = demand(c, geo)
+        c["score"] = round(c["score"] + c["demand"]["boost"], 2)
+    for c in cl[n:]:
+        c["demand"] = {"keyword": "", "trend": "", "traffic": 0, "related": [], "boost": 0}
+    return sorted(cl, key=lambda c: c["score"], reverse=True)
+
+
+def keyword_lead(d, dem):
+    """Make the headline and meta description lead with the phrase people search, without changing the facts."""
+    kw = (dem or {}).get("keyword", "")
+    if not kw:
+        return d
+    title, md = d.get("title", ""), d.get("meta_description", "")
+    has = lambda t: toks(kw) <= toks(t)
+    if has(title[:70]) and has(md):
+        return d
+    facts = f"{d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"
+    msg = (f'Search keyword: "{kw}". People also search: {", ".join(dem.get("related") or [])}.\n'
+           f"Headline: {title}\nMeta description: {md}\nFacts: {facts}\n\n"
+           "Rewrite the headline (55-90 characters) so the search keyword's words appear naturally in the first 60 characters, as a real news headline: "
+           "subject + verb + key fact, sentence case, no clickbait, no question marks. Rewrite the meta description (120-155 characters) so it includes the keyword "
+           'and says what happened. Use only facts given. Return ONLY JSON: {"title": "...", "meta_description": "..."}')
+    try:
+        r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 200, "temperature": 0.3}, timeout=60)
+        j = extract_json(r["text"])
+    except Exception as e:
+        print(f"  keyword headline failed: {type(e).__name__}")
+        return d
+    ok_facts = lambda t: numbers(t) <= numbers(title + " " + md + " " + facts)
+    t2, m2 = str(j.get("title") or "").strip().strip('"'), fit_meta(str(j.get("meta_description") or ""))
+    if not has(title[:70]) and has(t2[:70]) and 45 <= len(t2) <= 110 and ok_facts(t2):
+        d["title"] = t2
+    if not has(md) and has(m2) and 70 <= len(m2) <= 160 and ok_facts(m2):
+        d["meta_description"] = m2
+    d["focus_keyword"] = kw
+    print(f'  keyword "{kw}": title {"yes" if has(d["title"][:70]) else "no"}, meta {"yes" if has(d["meta_description"]) else "no"}')
+    return d
+
+
+def demand_gate(d, dem):
+    """Advisory gate: flags stories nobody is searching for, or headlines that miss the searched phrase. Never blocks."""
+    kw, live = dem.get("keyword", ""), bool(dem.get("trend")) or len(dem.get("related") or []) >= 3
+    in_title = bool(kw) and toks(kw) <= toks(d.get("title", "")[:70])
+    sig = (f'trending "{dem["trend"]}" ~{dem["traffic"]:,}+ searches today' if dem.get("trend") else "not in today's Google Trends") + \
+          f'; {len(dem.get("related") or [])} matching autocomplete searches'
+    detail = f'{sig}; keyword "{kw or "none"}" {"leads the headline" if in_title else "not in headline"}'
+    return {"name": "10 Search demand", "pass": live and in_title, "warn": True, "detail": detail}
+
+
 # ---------- article text ----------
 class PText(html.parser.HTMLParser):
     def __init__(self):
@@ -651,8 +770,8 @@ def run_site(s, args):
     if need <= 0:
         return f"on schedule ({rec['today']}/{s['ppd']} today)"
     items = gather(s)
-    cl = cluster(items, rec["recent"])
-    print(f"  {len(items)} fresh items, {len(cl)} candidate stories with 3+ publishers")
+    cl = rank_by_demand(cluster(items, rec["recent"]))
+    print(f"  {len(items)} fresh items, {len(cl)} candidate stories with 3+ publishers, {len(trending())} trending searches today")
     if not cl:
         return f"no qualifying story ({len(items)} items, none with 3+ publishers that isn't already covered)"
     writes = 0
@@ -662,7 +781,9 @@ def run_site(s, args):
         if sum(x["full"] for x in sources) < 2 or sum(len(x["text"]) for x in sources) < 1200:
             print(f"  skip: source text too thin ({sum(x['full'] for x in sources)} readable)")
             continue
+        dem = c["demand"]
         print(f"  story: {sources[0]['title'][:90]} | {len(sources)} sources | score {c['score']}")
+        print(f'  demand: +{dem["boost"]} keyword "{dem["keyword"]}" trend "{dem["trend"]}" ~{dem["traffic"]} | {len(dem["related"])} autocomplete')
         if args.dry:
             return "dry run: " + sources[0]["title"][:120]
         if writes == 2:
@@ -670,6 +791,7 @@ def run_site(s, args):
         writes += 1
         try:
             d, usage = draft(s, sources)
+            d = keyword_lead(d, dem)
         except Exception as e:
             print(f"  write failed, next story: {type(e).__name__}: {str(e)[:120]}")
             continue
@@ -682,6 +804,7 @@ def run_site(s, args):
             fb = None if words1 < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
             try:
                 d2, usage = draft(s, sources, fb)
+                d2 = keyword_lead(d2, dem)
             except Exception as e:
                 print(f"  redraft failed: {type(e).__name__}")
                 d2 = d
@@ -700,6 +823,7 @@ def run_site(s, args):
                 ok = False
         else:
             gates.insert(6, {"name": "7 Image", "pass": False, "detail": "skipped: text failed QC"})
+        gates.append(demand_gate(d, dem))
         gates.append({"name": "9 Human approval", "pass": False, "warn": True, "detail": "waiting for an editor"})
         d["log"] = [[NOW.isoformat(), "Published."]]
         srcs = [{"name": x["publisher"], "url": x["url"], "title": x["title"], "date": x["date"].isoformat()} for x in sources]
@@ -707,7 +831,7 @@ def run_site(s, args):
         res = api("/api/drafts", {"site": s["id"], "slug": slugify(d.get("title", "story")), "title": d.get("title", "Untitled"), "dek": d.get("dek", ""),
                                  "status": "pending_review" if ok else "rejected_qc", "data": d, "image_id": image_id, "sources": srcs,
                                  "topic_key": " ".join(sorted(c["seed"]))[:300],
-                                 "qc": {"gates": gates, "score": c["score"], "tries": tries, "words_first": words1, "usage": usage},
+                                 "qc": {"gates": gates, "score": c["score"], "demand": dem, "tries": tries, "words_first": words1, "usage": usage},
                                  "note": "" if ok else "failed: " + ", ".join(failed)})
         print(f"  -> draft #{res['id']} {res['status']}")
         if ok:
