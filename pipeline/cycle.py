@@ -873,7 +873,8 @@ STYLE = ("Award-winning editorial magazine-cover photograph, wide 16:9 frame, on
 IMG_CHECK = ('Inspect this image for a news article headlined "{t}". Answer ONLY JSON: {{"people": true/false (any human, face, hand or body part), '
              '"cartoon": true/false (illustration, cartoon, 3D render, painting or plastic AI look instead of a real photograph), '
              '"text": true/false (any readable letters, words, numbers or logos), "distorted": true/false (warped, melted or impossible objects), '
-             '"relevance": 1-5 (how well the scene fits the headline), '
+             '"relevance": 1-5 (5 = shows the actual subject of the story, e.g. the named company\'s building or product, the named place, the real object involved; '
+             '3 = a generic symbol of the industry; 1 = unrelated, or a literal pun on words in the headline such as a green envelope for a US green card), '
              '"appeal": 1-5 (how striking and eye-catching it is: bold clear subject, vivid colour, dramatic light; 1 = dull, dark, blurry or cluttered), '
              '"centered": true/false (the main subject sits clearly in the middle of the frame, not cut off at an edge), "describe": "one short sentence"}}')
 
@@ -881,6 +882,9 @@ IMG_CHECK = ('Inspect this image for a news article headlined "{t}". Answer ONLY
 def scene(d, avoid=""):
     """Art-direct a people-free, photographable scene for the story (objects, places, buildings, products)."""
     msg = (f"Headline: {d.get('title', '')}\nSummary: {d.get('dek', '')}\nWriter's idea: {d.get('image_prompt', '')}\n{avoid}\n\n"
+           "First decide what this story is actually about in the real world (the named company, institution, place, product or event) and what a "
+           "reader would picture for it. Show THAT literally, never a pun on the words in the headline (a US green card story is the US immigration "
+           "office or the Statue of Liberty, not a green envelope; an Alphabet earnings story is Google's headquarters, not a helicopter). "
            "Describe ONE real-world scene a news photographer could shoot to illustrate this story, in 25-45 words. "
            "Make it a striking, scroll-stopping image a magazine would put on its cover: ONE bold, instantly readable hero subject "
            "(a symbolic object, product, machine, building or landmark) shown large in the centre of the frame, with a surprising "
@@ -908,7 +912,7 @@ def check_image(d, b64):
     hard = [k for k in ("people", "cartoon", "distorted") if v.get(k) is True]
     soft = ["text"] if v.get("text") is True else []
     rel = int(v.get("relevance") or 0)
-    if rel < 3:
+    if rel < 4:
         soft.append(f"off-topic ({rel}/5)")
     if int(v.get("appeal") or 0) and int(v.get("appeal") or 0) < 3:
         soft.append(f"dull ({v.get('appeal')}/5)")
