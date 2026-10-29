@@ -1,0 +1,40 @@
+CREATE TABLE IF NOT EXISTS sites (
+  id TEXT PRIMARY KEY, name TEXT, domain TEXT, accent TEXT, accent_d TEXT,
+  ppd INTEGER DEFAULT 3, country TEXT DEFAULT 'United States', lang TEXT DEFAULT 'English',
+  hl TEXT DEFAULT 'en-US', gl TEXT DEFAULT 'US', range_hours INTEGER DEFAULT 24,
+  feeds TEXT DEFAULT '[]', gnews TEXT DEFAULT '[]', keywords TEXT DEFAULT '[]',
+  section TEXT, beat TEXT, cta_text TEXT, cta_url TEXT, cta_h TEXT, cta_p TEXT,
+  enabled INTEGER DEFAULT 1, require_approval INTEGER DEFAULT 1,
+  base_url TEXT DEFAULT '', editor TEXT DEFAULT '', corrections TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT, slug TEXT, title TEXT, dek TEXT,
+  status TEXT, created_at TEXT, published_at TEXT, updated_at TEXT,
+  data TEXT, qc TEXT, image_id INTEGER, topic_key TEXT, sources TEXT, note TEXT,
+  UNIQUE(site, slug)
+);
+CREATE INDEX IF NOT EXISTS posts_site_status ON posts(site, status, published_at);
+CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, mime TEXT, bytes BLOB, created_at TEXT);
+CREATE TABLE IF NOT EXISTS subscribers (site TEXT, email TEXT, created_at TEXT, UNIQUE(site, email));
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, site TEXT, summary TEXT);
+
+INSERT OR IGNORE INTO sites (id,name,domain,accent,accent_d,ppd,range_hours,feeds,gnews,keywords,section,beat,cta_text,cta_url,cta_h,cta_p) VALUES
+('bp','BrightPeak Ads','brightpeakads.com','#1d5bd6','#7aa7ff',3,24,
+ '["https://about.fb.com/news/feed/","https://www.socialmediatoday.com/feeds/news/","https://searchengineland.com/feed","https://www.searchenginejournal.com/feed/","https://techcrunch.com/tag/meta/feed/"]',
+ '["Meta ads","Facebook ads","Instagram ads","Advantage+ Meta"]',
+ '["meta","facebook","instagram","advantage","ads","advertisers","reels","threads","whatsapp","pixel","conversions"]',
+ 'Meta Ads','Meta, Facebook and Instagram advertising','Free Meta ads audit','https://brightpeakads.com/#audit',
+ 'Not sure how this affects your account?','We review your Meta ads setup and tracking for free and send you a short written report.'),
+('ld','LeapsDesk','leapsdesk.com','#a8740a','#e6b450',6,12,
+ '["https://www.cnbc.com/id/100003114/device/rss/rss.html","https://www.cnbc.com/id/20910258/device/rss/rss.html","https://feeds.content.dowjones.io/public/rss/mw_topstories","https://finance.yahoo.com/news/rssindex","https://www.investing.com/rss/news_25.rss"]',
+ '["stock market","earnings","options market","Federal Reserve"]',
+ '["stock","stocks","shares","earnings","fed","rates","s&p","nasdaq","dow","options","market","investors","inflation","treasury"]',
+ 'Markets','US stocks, earnings and options','LeapsDesk Pro, $29/mo','https://leapsdesk.com/',
+ 'Looking at long-dated calls after this move?','LeapsDesk Pro scores LEAPS candidates on valuation, earnings and drawdown every day.'),
+('cb','CaratBase','caratbase.com','#0e7a6c','#4fd1bd',2,168,
+ '["https://www.jckonline.com/feed/","https://www.rapaport.com/feed/"]',
+ '["lab-grown diamond","diamond prices","De Beers","natural diamond market"]',
+ '["diamond","diamonds","lab-grown","carat","de beers","jewelry","jeweler","gem","rapaport","engagement"]',
+ 'Diamond Market','diamond prices and the lab-grown market','Free price alert','https://caratbase.com/',
+ 'Shopping for a stone?','Set a free CaratBase price alert and we email you when prices for your spec move.');
+CREATE TABLE IF NOT EXISTS distribution (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, at TEXT, channel TEXT, status TEXT, detail TEXT);

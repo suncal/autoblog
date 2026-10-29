@@ -1,0 +1,19 @@
+name = "autoblog"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "autoblog"
+database_id = "57d122e2-e57d-4d9b-b08a-9ed1409ec864"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.css"]
+fallthrough = true
+
+# Secrets (wrangler secret put): RUN_SECRET, ADMIN_PIN

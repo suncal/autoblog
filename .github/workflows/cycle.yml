@@ -1,0 +1,32 @@
+name: AutoBlog cycle
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      site:
+        description: "Site id (bp, ld, cb) or blank for all due sites"
+        required: false
+        default: ""
+concurrency:
+  group: autoblog-cycle
+  cancel-in-progress: false
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run cycle
+        env:
+          AUTOBLOG_URL: https://autoblog.sunnyatlanta20.workers.dev
+          AUTOBLOG_SECRET: ${{ secrets.AUTOBLOG_SECRET }}
+        run: |
+          if [ -n "${{ github.event.inputs.site }}" ]; then
+            python pipeline/cycle.py --site "${{ github.event.inputs.site }}"
+          else
+            python pipeline/cycle.py
+          fi

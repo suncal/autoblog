@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""AutoBlog cycle: feed -> cluster -> write -> QC -> image -> draft (pending human approval).
+
+Stdlib only. Runs hourly on GitHub Actions. The worker never lets this script publish:
+every passing draft lands as pending_review, every failing one as rejected_qc.
+
+  AUTOBLOG_URL=... AUTOBLOG_SECRET=... python3 pipeline/cycle.py [--site bp] [--force] [--dry]
+"""
+import argparse, base64, datetime as dt, email.utils, html, html.parser, json, math, os, re, sys
+import urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
+
+URL = os.environ.get("AUTOBLOG_URL", "https://autoblog.sunnyatlanta20.workers.dev").rstrip("/")
+SECRET = os.environ.get("AUTOBLOG_SECRET", "")
+UA = "Mozilla/5.0 (compatible; AutoBlogNewsroom/1.0; +https://brightpeakads.com/)"
+ET_TZ = ZoneInfo("America/New_York")
+NOW = dt.datetime.now(dt.timezone.utc)
+
+STOP = set("""a an and are as at be been but by for from has have he her his how in into is it its
+new news of on or our over says said she than that the their them they this to up was were what
+when where which who why will with after about more most just amid could would should report
+reports week today year years first other also into make makes made best update""".split())
+HYPE = ["game-changer", "game changer", "revolutionary", "groundbreaking", "unprecedented", "skyrocket",
+        "mind-blowing", "jaw-dropping", "you won't believe", "must-see", "insane", "huge news",
+        "breaking:", "explosive", "stunning", "shocking", "massive win", "to the moon", "in today's fast-paced",
+        "delve", "landscape of", "it's important to note", "in conclusion", "buckle up", "secret weapon"]
+
+
+# ---------- http ----------
+def http(url, data=None, headers=None, timeout=20):
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def api(path, body=None, raw=None, ctype="application/json", timeout=120):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    h = {"authorization": f"Bearer {SECRET}", "content-type": ctype}
+    return json.loads(http(URL + path, data=data, headers=h, timeout=timeout))
+
+
+# ---------- feeds ----------
+def parse_date(s):
+    if not s:
+        return None
+    s = s.strip()
+    try:
+        d = email.utils.parsedate_to_datetime(s)
+    except Exception:
+        try:
+            d = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def strip_tags(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+
+def local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def read_feed(url, publisher_hint=None):
+    """Parse RSS or Atom into item dicts."""
+    try:
+        root = ET.fromstring(http(url))
+    except Exception as e:
+        print(f"  feed fail {url[:70]}: {e}")
+        return []
+    out = []
+    for it in root.iter():
+        if local(it.tag) not in ("item", "entry"):
+            continue
+        f = {local(c.tag): c for c in it}
+        title = strip_tags((f.get("title").text if f.get("title") is not None else "") or "")
+        link = ""
+        if f.get("link") is not None:
+            link = f["link"].text or f["link"].get("href") or ""
+        date = parse_date(next((f[k].text for k in ("pubDate", "published", "updated", "date") if f.get(k) is not None), None))
+        desc = strip_tags(next((f[k].text for k in ("description", "summary", "content") if f.get(k) is not None and f[k].text), ""))
+        src = f.get("source")
+        name = (src.text if src is not None and src.text else None) or publisher_hint
+        if src is not None and " - " in title and name and title.endswith(name):
+            title = title[: -len(name)].rstrip(" -")
+        if title and link and date:
+            out.append({"title": title, "url": link.strip(), "date": date, "desc": desc[:600], "publisher": name or host(link), "gnews": "news.google.com" in link})
+    return out
+
+
+def host(u):
+    h = urllib.parse.urlparse(u).netloc.lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def gnews_url(q, s, hours):
+    days = max(1, math.ceil(hours / 24))
+    hl, gl = s.get("hl") or "en-US", s.get("gl") or "US"
+    return "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": f"{q} when:{days}d", "hl": hl, "gl": gl, "ceid": f"{gl}:{hl.split('-')[0]}"})
+
+
+PUB_NAMES = {"cnbc.com": "CNBC", "marketwatch.com": "MarketWatch", "finance.yahoo.com": "Yahoo Finance", "investing.com": "Investing.com",
+             "about.fb.com": "Meta Newsroom", "socialmediatoday.com": "Social Media Today", "searchengineland.com": "Search Engine Land",
+             "searchenginejournal.com": "Search Engine Journal", "techcrunch.com": "TechCrunch", "jckonline.com": "JCK", "rapaport.com": "Rapaport",
+             "seroundtable.com": "Search Engine Roundtable", "ppc.land": "PPC Land", "adweek.com": "Adweek", "digiday.com": "Digiday",
+             "marketingdive.com": "Marketing Dive", "adexchanger.com": "AdExchanger", "theverge.com": "The Verge", "modernretail.co": "Modern Retail",
+             "benzinga.com": "Benzinga", "fortune.com": "Fortune", "seekingalpha.com": "Seeking Alpha", "wsj.com": "The Wall Street Journal",
+             "feeds.a.dj.com": "The Wall Street Journal", "feeds.content.dowjones.io": "MarketWatch", "nasdaq.com": "Nasdaq", "kiplinger.com": "Kiplinger",
+             "instoremag.com": "InStore", "thejewelleryeditor.com": "The Jewellery Editor", "retail-jeweller.com": "Retail Jeweller",
+             "businessoffashion.com": "The Business of Fashion", "mining.com": "MINING.COM", "prnewswire.com": "PR Newswire"}
+
+
+def gather(s):
+    hours = int(s["range_hours"])
+    cutoff = NOW - dt.timedelta(hours=hours)
+    kws = [k.lower() for k in json.loads(s["keywords"] or "[]")]
+    items = []
+    for f in json.loads(s["feeds"] or "[]"):
+        hint = PUB_NAMES.get(host(f), host(f))
+        for it in read_feed(f, hint):
+            it["publisher"] = PUB_NAMES.get(host(it["url"]), hint)
+            text = (it["title"] + " " + it["desc"]).lower()
+            if kws and not any(k in text for k in kws):
+                continue
+            items.append(it)
+    for q in json.loads(s["gnews"] or "[]"):
+        items += read_feed(gnews_url(q, s, hours))
+    items = [i for i in items if cutoff <= i["date"] <= NOW + dt.timedelta(hours=1)]
+    seen, uniq = set(), []
+    for i in sorted(items, key=lambda x: x["date"], reverse=True):
+        k = re.sub(r"\W+", "", i["title"].lower())[:80]
+        if k not in seen:
+            seen.add(k)
+            uniq.append(i)
+    return uniq
+
+
+# ---------- clustering ----------
+def toks(t):
+    return {w for w in re.findall(r"[a-z0-9$%]+", t.lower()) if len(w) > 2 and w not in STOP}
+
+
+def related(a, b):
+    inter = len(a & b)
+    return inter >= 3 or (a and b and inter / len(a | b) >= 0.3)
+
+
+def cluster(items, recent):
+    clusters = []
+    for it in items:
+        tk = toks(it["title"])
+        for c in clusters:
+            if related(tk, c["tokens"]):
+                c["items"].append(it)
+                c["tokens"] |= tk if len(c["items"]) < 3 else set()
+                break
+        else:
+            clusters.append({"items": [it], "tokens": set(tk), "seed": tk})
+    recent_urls = {u for r in recent for u in r.get("urls", [])}
+    recent_toks = [toks(r["title"]) | set((r.get("topic_key") or "").split()) for r in recent]
+    out = []
+    for c in clusters:
+        pubs = {i["publisher"] for i in c["items"]}
+        if len(pubs) < 3:
+            continue
+        if any(i["url"] in recent_urls for i in c["items"]):
+            continue
+        if any(rt and len(c["seed"] & rt) / max(1, len(c["seed"] | rt)) >= 0.35 or len(c["seed"] & rt) >= 4 for rt in recent_toks):
+            continue
+        age_h = (NOW - max(i["date"] for i in c["items"])).total_seconds() / 3600
+        c["score"] = round(len(pubs) * 2 + len(c["items"]) * 0.5 - age_h * 0.05, 2)
+        c["pubs"] = pubs
+        out.append(c)
+    return sorted(out, key=lambda c: c["score"], reverse=True)
+
+
+# ---------- article text ----------
+class PText(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.paras, self.buf, self.inp, self.skip = [], [], 0, 0
+
+    def handle_starttag(self, tag, a):
+        if tag in ("script", "style", "nav", "footer", "aside", "form"):
+            self.skip += 1
+        if tag == "p":
+            self.inp, self.buf = 1, []
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "nav", "footer", "aside", "form") and self.skip:
+            self.skip -= 1
+        if tag == "p" and self.inp:
+            t = re.sub(r"\s+", " ", "".join(self.buf)).strip()
+            if len(t) > 60:
+                self.paras.append(t)
+            self.inp = 0
+
+    def handle_data(self, d):
+        if self.inp and not self.skip:
+            self.buf.append(d)
+
+
+BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
+
+
+def gnews_decode(url):
+    """Resolve a news.google.com/rss/articles link to the publisher URL (same two calls the Google News web app makes)."""
+    try:
+        gid = url.split("/articles/")[1].split("?")[0]
+        h = http(f"https://news.google.com/rss/articles/{gid}", headers={"User-Agent": BROWSER_UA}, timeout=15).decode("utf-8", "ignore")
+        sg, ts = re.search(r'data-n-a-sg="([^"]+)"', h).group(1), re.search(r'data-n-a-ts="([^"]+)"', h).group(1)
+        inner = json.dumps(["garturlreq", [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1, None, None, None, None, None, 0, 1],
+                                            "X", "X", 1, [1, 1, 1], 1, 1, None, 0, 0, None, 0], gid, int(ts), sg], separators=(",", ":"))
+        body = "f.req=" + urllib.parse.quote(json.dumps([[["Fbv4je", inner, None, "generic"]]], separators=(",", ":")))
+        r = http("https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body.encode(),
+                 headers={"User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"}, timeout=15).decode()
+        real = json.loads(json.loads(r.split("\n\n")[1])[0][2])[1]
+        return real if real.startswith("http") else None
+    except Exception:
+        return None
+
+
+def article_text(url):
+    if "news.google.com" in url:
+        return ""
+    try:
+        p = PText()
+        p.feed(http(url, timeout=15).decode("utf-8", "ignore"))
+        return " ".join(p.paras)[:5000]
+    except Exception:
+        return ""
+
+
+TRUSTED = set(PUB_NAMES.values()) | {
+    "Reuters", "Bloomberg", "Bloomberg.com", "Associated Press", "AP News", "The New York Times", "The Washington Post", "Financial Times",
+    "CNN", "CBS News", "NBC News", "ABC News", "Fox Business", "BBC", "The Guardian", "Axios", "Business Insider", "Forbes", "Barron's",
+    "Morningstar", "TheStreet", "Barchart.com", "Yahoo Finance", "Investopedia", "The Motley Fool", "IDEX Online", "National Jeweler",
+    "Rapaport", "JCK", "Vogue", "Town & Country", "The Verge", "Wired", "The Information", "Marketing Week", "Campaign"}
+BLOCKED = {"EIN Presswire", "openPR.com", "OpenPR", "Digital Journal", "Taiwan News", "MarketScreener"}
+
+
+def source_rank(i):
+    # direct feeds first (text is fetchable), then known newsrooms, then the rest; newest first inside each tier
+    return (i["gnews"], i["publisher"] not in TRUSTED, -i["date"].timestamp())
+
+
+def build_sources(c):
+    chosen, pubs = [], set()
+    for it in sorted(c["items"], key=source_rank):
+        if it["publisher"] in pubs or it["publisher"] in BLOCKED or not it["publisher"].isascii():
+            continue
+        pubs.add(it["publisher"])
+        chosen.append(it)
+        if len(chosen) == 6:
+            break
+    for it in chosen:
+        if it["gnews"]:
+            it["url"] = gnews_decode(it["url"]) or it["url"]
+        it["text"] = article_text(it["url"]) or it["desc"]
+        it["full"] = len(it["text"]) >= 400
+    return chosen
+
+
+# ---------- writing ----------
+SYSTEM = """You are a senior news editor at {name}, writing for {beat}.
+Write one original, factual news article in clear American English using ONLY the numbered sources.
+Rules:
+- Every factual claim carries a citation like [1] or [2][3] matching the source numbers. Every section cites at least once.
+- Never state a number, date, price or percentage that does not appear in the sources. If unsure, leave the number out.
+- Write in your own words. Do not copy sentences from the sources.
+- Neutral third person. No "I", "we", "our". No hype, no clichés, no predictions presented as fact, no investment advice.
+- Short paragraphs (2-4 sentences), plain words, average sentence under 22 words.
+- Length is strict: exactly 5 sections, each with exactly 3 paragraphs, each paragraph 3-4 sentences (about 750 words total). Drafts under 600 words are rejected.
+- Section headings are specific, informative, sentence case.
+- Explain why it matters for {audience}.
+Return ONLY a JSON object, no markdown fence:
+{{"title": "headline under 100 chars, specific, no clickbait",
+ "dek": "one-sentence summary, 20-35 words",
+ "meta_description": "120-155 characters",
+ "takeaways": ["3-4 bullets, each one sentence with a citation"],
+ "sections": [{{"h": "heading", "paras": ["paragraph 1 with [n] citations", "paragraph 2", "paragraph 3"]}}, ... 5 sections],
+ "table": {{"caption": "...", "headers": ["..."], "rows": [["..."]]}} or null (only if the sources give comparable figures),
+ "image_prompt": "editorial photograph description for an illustration: scene, light, mood; no text, no logos, no real people's faces",
+ "image_alt": "short alt text", "caption": "one-line figure caption",
+ "pull": "one striking sentence from your own article body, under 30 words, to use as a pull quote",
+ "faq": [{{"q": "a question a reader would search for", "a": "2-3 sentence answer with [n] citations"}}, ... 3 items],
+ "tags": ["3-6 lowercase tags"]{shop}}}"""
+
+SHOP = (',\n "shop": {"shape": "round|oval|emerald|cushion|pear|princess|radiant|marquise|asscher|heart or null", '
+        '"carat_from": number or null, "carat_to": number or null, "lab": true if the story is about lab-grown, false if natural}')
+
+AUDIENCE = {"bp": "small-business owners and e-commerce brands running Meta ads",
+            "ld": "retail investors who trade long-dated options",
+            "cb": "people shopping for diamonds and fine jewelry"}
+
+
+def extract_json(t):
+    t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
+    i, j = t.find("{"), t.rfind("}")
+    if i < 0 or j < 0:
+        raise ValueError("no JSON in model output")
+    t = t[i : j + 1]
+    try:
+        return json.loads(t, strict=False)
+    except json.JSONDecodeError:
+        return json.loads(repair_json(t), strict=False)
+
+
+def repair_json(t):
+    """Escape stray quotes inside strings and drop trailing commas (common model slips)."""
+    out, ins, k = [], False, 0
+    while k < len(t):
+        c = t[k]
+        if ins and c == "\\":
+            out.append(t[k:k + 2]); k += 2; continue
+        if c == '"':
+            if not ins:
+                ins = True
+            else:
+                nxt = t[k + 1:].lstrip()[:1]
+                if nxt and nxt not in ",:}]":
+                    out.append('\\"'); k += 1; continue
+                ins = False
+        out.append(c); k += 1
+    return re.sub(r",\s*([}\]])", r"\1", "".join(out))
+
+
+def write(s, sources, feedback=None):
+    src = "\n\n".join(f"[{n}] {x['publisher']} — \"{x['title']}\" ({x['date'].astimezone(ET_TZ):%b %d, %Y %H:%M} ET)\n{x['text']}" for n, x in enumerate(sources, 1))
+    msgs = [{"role": "system", "content": SYSTEM.format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers"), shop=SHOP if s["id"] == "cb" else "")},
+            {"role": "user", "content": f"SOURCES\n\n{src}\n\nWrite the article now: 5 sections x 3 paragraphs x 3-4 sentences."}]
+    if feedback:
+        msgs += [{"role": "assistant", "content": json.dumps(feedback["draft"])},
+                 {"role": "user", "content": "An editor rejected this draft. Fix every problem and return the full corrected JSON, keeping 5 sections x 3 paragraphs x 3-4 short sentences:\n- " + "\n- ".join(feedback["problems"])}]
+    r = api("/api/ai/chat", {"messages": msgs, "max_tokens": 3600, "temperature": 0.3}, timeout=180)
+    try:
+        return extract_json(r["text"]), r.get("usage") or {}
+    except (ValueError, json.JSONDecodeError) as e:
+        msgs += [{"role": "assistant", "content": r["text"]},
+                 {"role": "user", "content": f"That was not valid JSON ({e}). Return the same article as one valid JSON object. Escape any double quote inside a string as \\\" or use single quotes."}]
+        r = api("/api/ai/chat", {"messages": msgs, "max_tokens": 3600, "temperature": 0.2}, timeout=180)
+        return extract_json(r["text"]), r.get("usage") or {}
+
+
+# ---------- QC ----------
+def all_text(d):
+    parts = [d.get("title", ""), d.get("dek", "")] + list(d.get("takeaways") or [])
+    for sec in d.get("sections") or []:
+        parts += [sec.get("h", "")] + list(sec.get("paras") or [])
+    t = d.get("table") or {}
+    for r in t.get("rows") or []:
+        parts += [str(c) for c in r]
+    return "\n".join(parts)
+
+
+def body_text(d):
+    return "\n".join(p for sec in d.get("sections") or [] for p in sec.get("paras") or [])
+
+
+def clean(t):
+    return re.sub(r"\[\d+\]", "", t)
+
+
+def numbers(t):
+    out = set()
+    for m in re.finditer(r"(?<![\w.])\$?\d[\d,]*(?:\.\d+)?%?", clean(t)):
+        raw = m.group(0).lstrip("$").rstrip("%").replace(",", "")
+        try:
+            v = float(raw)
+        except ValueError:
+            continue
+        if v.is_integer() and 0 <= v <= 10:
+            continue
+        out.add(raw.rstrip("0").rstrip(".") if "." in raw else raw)
+    return out
+
+
+def syllables(w):
+    w = w.lower()
+    n = len(re.findall(r"[aeiouy]+", w))
+    if w.endswith("e") and not w.endswith("le") and n > 1:
+        n -= 1
+    return max(1, n)
+
+
+def flesch(t):
+    sents = [x for x in re.split(r"(?<=[.!?])\s+", t) if re.search(r"[A-Za-z]", x)]
+    words = re.findall(r"[A-Za-z][A-Za-z'-]*", t)
+    if not sents or not words:
+        return 0, 0
+    asl = len(words) / len(sents)
+    return round(206.835 - 1.015 * asl - 84.6 * sum(map(syllables, words)) / len(words), 1), round(asl, 1)
+
+
+def shingles(t, n=8):
+    w = re.findall(r"[a-z0-9']+", clean(t).lower())
+    return {" ".join(w[i : i + n]) for i in range(len(w) - n + 1)}
+
+
+HINTS = {"3": "Remove or correct every number listed; use only figures printed in the sources.",
+         "4": "Rewrite in your own words; do not reuse source phrasing.",
+         "5": "Body must be 650-900 words: 5 sections x 3 paragraphs x 3-4 sentences, each sentence under 22 words.",
+         "6": "Remove the flagged words and keep a neutral, cited tone.",
+         "8": "title under 100 chars, meta_description 120-155 characters, 4-6 sections."}
+
+
+def qc(s, d, sources):
+    g = []
+    add = lambda name, ok, detail="": g.append({"name": name, "pass": bool(ok), "detail": detail})
+    hours = int(s["range_hours"])
+    oldest = min(x["date"] for x in sources)
+    add("1 Freshness", (NOW - oldest).total_seconds() <= hours * 3600, f"oldest source {round((NOW - oldest).total_seconds() / 3600, 1)}h old, limit {hours}h")
+    pubs = sorted({x["publisher"] for x in sources})
+    add("2 Independent sources", len(pubs) >= 3, f"{len(pubs)} publishers: {', '.join(pubs)}")
+    corpus = " ".join(x["title"] + " " + x["text"] for x in sources)
+    src_nums = numbers(corpus)
+    src_flat = corpus.replace(",", "")
+    bad = sorted(n for n in numbers(all_text(d)) if n not in src_nums and n not in src_flat)
+    add("3 Facts match sources", not bad, "unsourced numbers: " + ", ".join(bad[:12]) if bad else "every number appears in a source")
+    sh, src_sh = shingles(body_text(d)), shingles(corpus)
+    ov = len(sh & src_sh) / max(1, len(sh))
+    add("4 Original wording", ov < 0.15, f"{round(ov * 100, 1)}% of 8-word runs match sources (limit 15%)")
+    fk, asl = flesch(clean(body_text(d)))
+    wc = len(re.findall(r"\w+", clean(body_text(d))))
+    add("5 Readability", fk >= 35 and asl <= 26 and wc >= 550, f"Flesch {fk}, avg sentence {asl} words, {wc} words")
+    low = all_text(d).lower()
+    hype = [h for h in HYPE if h in low]
+    nocite = [sec.get("h", "?") for sec in d.get("sections") or [] if not re.search(r"\[\d+\]", " ".join(sec.get("paras") or []))]
+    badcite = sorted({int(n) for n in re.findall(r"\[(\d+)\]", all_text(d)) if not 1 <= int(n) <= len(sources)})
+    fp = re.findall(r"\b(I|we|We|our|Our|my|My|us)\b", clean(all_text(d)))
+    prob = ([f"hype: {', '.join(hype)}"] if hype else []) + ([f"no citation in: {'; '.join(nocite)}"] if nocite else []) + \
+           ([f"citations to missing sources: {badcite}"] if badcite else []) + ([f"first person: {', '.join(sorted(set(fp)))}"] if fp else [])
+    add("6 Editorial style", not prob, "; ".join(prob) or "neutral, cited, no hype")
+    md, title = d.get("meta_description") or "", d.get("title") or ""
+    secs = d.get("sections") or []
+    schema_prob = ([f"meta description {len(md)} chars (70-160)"] if not 70 <= len(md) <= 160 else []) + \
+                  ([f"title {len(title)} chars (max 110)"] if not 0 < len(title) <= 110 else []) + \
+                  (["needs 4+ sections"] if len(secs) < 4 else []) + (["needs 3+ takeaways"] if len(d.get("takeaways") or []) < 3 else [])
+    add("8 Schema and metadata", not schema_prob, "; ".join(schema_prob) or f"title {len(title)} chars, meta {len(md)} chars, {len(secs)} sections")
+    return g
+
+
+# ---------- images ----------
+def make_image(s, d):
+    prompt = (d.get("image_prompt") or d.get("title")) + ". Editorial news photograph, natural light, shallow depth of field, 16:9, no text, no logos, no watermark."
+    r = api("/api/ai/image", {"prompt": prompt[:900]}, timeout=120)
+    raw = base64.b64decode(r["image"])
+    return api("/api/images", raw=raw, ctype="image/jpeg")["id"], len(raw)
+
+
+# ---------- cycle ----------
+def slugify(t):
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", t.lower())).strip("-")[:80]
+
+
+def due(s, today, force):
+    et = NOW.astimezone(ET_TZ)
+    hours = et.hour + et.minute / 60
+    allowed = min(int(s["ppd"]), math.ceil(int(s["ppd"]) * max(hours, 0.01) / 24))
+    return (int(s["ppd"]) - today) if force else (allowed - today)
+
+
+def run_site(s, args):
+    rec = api(f"/api/recent?site={s['id']}")
+    need = due(s, rec["today"], args.force)
+    if need <= 0:
+        return f"on schedule ({rec['today']}/{s['ppd']} today)"
+    items = gather(s)
+    cl = cluster(items, rec["recent"])
+    print(f"  {len(items)} fresh items, {len(cl)} candidate stories with 3+ publishers")
+    if not cl:
+        return f"no qualifying story ({len(items)} items, none with 3+ publishers that isn't already covered)"
+    writes = 0
+    for c in cl[:4]:  # thin stories are skipped free; at most two writes per site per cycle to protect the AI budget
+        sources = build_sources(c)
+        # Google News items only corroborate; at least two sources need readable article text
+        if sum(x["full"] for x in sources) < 2 or sum(len(x["text"]) for x in sources) < 1200:
+            print(f"  skip: source text too thin ({sum(x['full'] for x in sources)} readable)")
+            continue
+        print(f"  story: {sources[0]['title'][:90]} | {len(sources)} sources | score {c['score']}")
+        if args.dry:
+            return "dry run: " + sources[0]["title"][:120]
+        if writes == 2:
+            break
+        writes += 1
+        d, usage = write(s, sources)
+        gates = qc(s, d, sources)
+        tries = 1
+        fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
+        if fails:
+            d2, usage = write(s, sources, {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]})
+            g2 = qc(s, d2, sources)
+            tries = 2
+            if sum(x["pass"] for x in g2) >= sum(x["pass"] for x in gates):
+                d, gates = d2, g2
+        ok = all(x["pass"] for x in gates)
+        image_id = None
+        if ok:
+            try:
+                image_id, size = make_image(s, d)
+                gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"AI illustration {size // 1024} KB, check it looks right"})
+            except Exception as e:
+                gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"image failed: {e}"})
+                ok = False
+        else:
+            gates.insert(6, {"name": "7 Image", "pass": False, "detail": "skipped: text failed QC"})
+        gates.append({"name": "9 Human approval", "pass": False, "warn": True, "detail": "waiting for an editor"})
+        d["log"] = [[NOW.isoformat(), "Published."]]
+        srcs = [{"name": x["publisher"], "url": x["url"], "title": x["title"], "date": x["date"].isoformat()} for x in sources]
+        failed = [x["name"] for x in gates if not x["pass"] and not x.get("warn")]
+        res = api("/api/drafts", {"site": s["id"], "slug": slugify(d.get("title", "story")), "title": d.get("title", "Untitled"), "dek": d.get("dek", ""),
+                                 "status": "pending_review" if ok else "rejected_qc", "data": d, "image_id": image_id, "sources": srcs,
+                                 "topic_key": " ".join(sorted(c["seed"]))[:300],
+                                 "qc": {"gates": gates, "score": c["score"], "tries": tries, "usage": usage},
+                                 "note": "" if ok else "failed: " + ", ".join(failed)})
+        print(f"  -> draft #{res['id']} {res['status']}")
+        if ok:
+            return f"drafted #{res['id']} for review: {d.get('title', '')[:90]}"
+    return "attempted, drafts failed QC (see rejected_qc)" if writes else "no story with enough readable source text"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--site")
+    ap.add_argument("--force", action="store_true", help="ignore the through-the-day pacing")
+    ap.add_argument("--dry", action="store_true", help="pick stories but don't write")
+    args = ap.parse_args()
+    if not SECRET:
+        sys.exit("AUTOBLOG_SECRET missing")
+    for s in api("/api/sites"):
+        if args.site and s["id"] != args.site or not args.site and not int(s["enabled"]):
+            continue
+        print(f"[{s['id']}] {s['name']}")
+        try:
+            summary = run_site(s, args)
+        except Exception as e:
+            summary = f"error: {type(e).__name__}: {str(e)[:200]}"
+        print("  " + summary)
+        if not args.dry:
+            api("/api/runs", {"site": s["id"], "summary": summary})
+
+
+if __name__ == "__main__":
+    main()

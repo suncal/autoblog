@@ -1,0 +1,440 @@
+// AutoBlog worker: storage, AI proxy, approval dashboard and public /news pages.
+// Heavy work (feeds, clustering, QC) runs in pipeline/cycle.py on GitHub Actions.
+import CSS from "./site.css";
+
+const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+const FONTS = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,650;8..60,700&display=swap";
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const now = () => new Date().toISOString();
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+const parse = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
+const fmtET = (iso, opts = { dateStyle: "medium", timeStyle: "short" }) =>
+  iso ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", ...opts }).format(new Date(iso)) + " ET" : "";
+
+// ---------- auth ----------
+const bearerOk = (req, env) => env.RUN_SECRET && req.headers.get("authorization") === `Bearer ${env.RUN_SECRET}`;
+
+async function hmac(env, msg) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`${env.ADMIN_PIN}|${env.RUN_SECRET}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function adminOk(req, env) {
+  const m = (req.headers.get("cookie") || "").match(/ab_admin=(\d+)\.([0-9a-f]{64})/);
+  if (!m || Number(m[1]) < Date.now()) return false;
+  return (await hmac(env, `admin|${m[1]}`)) === m[2];
+}
+function safeEq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+// ---------- data ----------
+const getSite = (env, id) => env.DB.prepare("SELECT * FROM sites WHERE id=?").bind(id).first();
+const allSites = async (env) => (await env.DB.prepare("SELECT * FROM sites ORDER BY rowid").all()).results;
+const siteBase = (req, s) => (s.base_url || `${new URL(req.url).origin}/news/${s.id}`).replace(/\/$/, "");
+const indexable = (s) => !!s.base_url;
+
+// ---------- rendering ----------
+function shell({ s, title, desc, canonical, body, head = "", noindex }) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
+${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
+<style>${CSS}</style>${head}</head>
+<body class="site" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}">${body}</body></html>`;
+}
+
+function header(s, base) {
+  return `<header class="sh"><a class="logo" href="${esc(base)}/">${esc(s.name)}</a><nav><a href="${esc(base)}/">News</a><a href="https://${esc(s.domain)}/">${esc(s.domain)}</a></nav><a class="btn sm" href="#brief">Daily Brief</a></header>`;
+}
+function footer(s, base) {
+  return `<footer class="sf">© ${new Date().getFullYear()} ${esc(s.name)} · <a href="https://${esc(s.domain)}/">Home</a> · <a href="${esc(base)}/">News</a> · Corrections: ${esc(s.corrections || `corrections@${s.domain}`)} · <a href="${esc(base)}/feed.xml">RSS</a></footer>`;
+}
+const nlForm = (s, cls, h, p) => `<aside class="nl ${cls}" id="${cls ? "" : "brief"}"><b>${esc(h)}</b><p>${esc(p)}</p><form method="post" action="/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email"><button class="btn">Subscribe</button></form></aside>`;
+
+// Blue Nile affiliate deep link — same params and shape slugs as caratbase/assets/partners.js
+const BN_AFF = "a_aid=o3pbbkxavl0np&utm_source=pap&utm_medium=affiliates";
+const BN_SHAPE = { round: "round-cut", oval: "oval-cut", princess: "princess-cut", cushion: "cushion-cut", emerald: "emerald-cut", pear: "pear-shaped", marquise: "marquise-cut", radiant: "radiant-cut", asscher: "asscher-cut", heart: "heart-shaped" };
+function bnLink(o, lab) {
+  const q = new URLSearchParams();
+  const shape = BN_SHAPE[String(o.shape || "").toLowerCase()];
+  if (shape) q.set("Shape", shape);
+  const a = parseFloat(o.carat_from), b = parseFloat(o.carat_to);
+  if (a > 0 && a < 20) q.set("CaratFrom", a.toFixed(2));
+  if (b > 0 && b < 20 && b >= (a || 0)) q.set("CaratTo", b.toFixed(2));
+  q.set("Color", "G,F,E,D"); q.set("Clarity", "VS2,VS1,VVS2,VVS1,IF,FL");
+  return `https://www.bluenile.com${lab ? "/diamonds/lab-grown-diamonds" : "/diamonds"}?${q}&${BN_AFF}`;
+}
+function blueNileBox(d) {
+  const o = d.shop || {};
+  const lab = o.lab !== false;
+  const shape = BN_SHAPE[String(o.shape || "").toLowerCase()] ? String(o.shape).toLowerCase() : "";
+  const ct = parseFloat(o.carat_from) > 0 ? `${parseFloat(o.carat_from).toFixed(1)}${parseFloat(o.carat_to) > parseFloat(o.carat_from) ? `–${parseFloat(o.carat_to).toFixed(1)}` : ""} ct ` : "";
+  const spec = `${ct}${shape || "any shape"} · G color and up · VS2 and up`;
+  const btn = (l, cls) => `<a class="btn${cls}" href="${esc(bnLink(o, l))}" rel="sponsored nofollow noopener" target="_blank">${l ? "Lab-grown" : "Natural"} at Blue Nile</a>`;
+  return `<aside class="shop"><span class="chip">Shop the story</span><b>Compare real stones that match this story</b><p class="muted small">${esc(spec)}. Live inventory, filtered for you.</p><div class="row">${btn(lab, "")}${btn(!lab, " ghost")}</div><p class="ftc">Affiliate disclosure: we may earn a commission if you buy through these links, at no extra cost to you. It never affects what we report.</p></aside>`;
+}
+const shareBar = (url, title) => {
+  const u = encodeURIComponent(url), t = encodeURIComponent(title);
+  return `<div class="share" aria-label="Share"><a href="https://x.com/intent/post?url=${u}&text=${t}" target="_blank" rel="noopener">X</a><a href="https://www.linkedin.com/sharing/share-offsite/?url=${u}" target="_blank" rel="noopener">LinkedIn</a><a href="https://www.facebook.com/sharer/sharer.php?u=${u}" target="_blank" rel="noopener">Facebook</a><a href="mailto:?subject=${t}&body=${u}">Email</a><button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(url)}');this.textContent='Copied'">Copy link</button></div>`;
+};
+
+function cite(text, nSources) {
+  return esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (Number(n) >= 1 && Number(n) <= nSources ? `<sup><a href="#src-${n}">${n}</a></sup>` : ""));
+}
+
+function renderArticle(req, s, post, related, opts = {}) {
+  const d = parse(post.data, {});
+  const sources = parse(post.sources, []);
+  const base = siteBase(req, s);
+  const url = `${base}/${post.slug}`;
+  const pub = post.published_at || post.created_at;
+  const upd = post.updated_at || pub;
+  const sections = d.sections || [];
+  const faq = (d.faq || []).filter((f) => f && f.q && f.a).slice(0, 5);
+  const toc = sections.map((x, i) => `<li><a href="#s${i}">${esc(x.h)}</a></li>`).join("") + (faq.length ? `<li><a href="#faq">FAQ</a></li>` : "");
+  const faqHtml = faq.length ? `<section class="faq"><h2 id="faq">Frequently asked questions</h2>${faq.map((f) => `<details><summary>${esc(f.q)}</summary><p>${cite(f.a, sources.length)}</p></details>`).join("")}</section>` : "";
+  const body = sections.map((x, i) => {
+    let h = `<h2 id="s${i}">${esc(x.h)}</h2>` + (x.paras || []).map((p) => `<p>${cite(p, sources.length)}</p>`).join("");
+    if (i === 0 && d.table && d.table.headers?.length) {
+      h += `<div class="tw"><table><caption class="muted small">${esc(d.table.caption || "")}</caption><thead><tr>${d.table.headers.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${(d.table.rows || []).map((r) => `<tr>${r.map((c) => `<td>${cite(c, sources.length)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    }
+    if (i === 0 && d.pull) h += `<blockquote class="pq">${esc(String(d.pull).replace(/\s*\[\d+\]/g, ""))}</blockquote>`;
+    if (i === 3 && s.id === "cb") h += blueNileBox(d);
+    if (i === 1) h += `<aside class="cta-card"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></aside>`;
+    if (i === 2) h += nlForm(s, "", "The Daily Brief", `The day's ${s.beat || "news"} in five minutes. Free.`);
+    return h;
+  }).join("");
+  const words = JSON.stringify(sections).split(/\s+/).length;
+  const read = Math.max(3, Math.round(words / 230));
+  const img = post.image_id ? `${new URL(req.url).origin}/img/${post.image_id}` : "";
+  const src = sources.map((x, i) => `<li id="src-${i + 1}"><a href="${esc(x.url)}" rel="nofollow noopener" target="_blank">${esc(x.name)}: ${esc(x.title || "")}</a> <span class="muted">· ${esc(fmtET(x.date, { dateStyle: "medium" }))}</span></li>`).join("");
+  const log = (d.log || [[pub, "Published."]]).map(([t, x]) => `<li><time datetime="${esc(t)}">${esc(fmtET(t))}</time> ${esc(x)}</li>`).join("");
+  const rel = related.map((r) => `<a class="rel" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="/img/${esc(r.image_id)}" alt="" loading="lazy" width="320" height="180">` : ""}<span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><span class="muted small">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</span></a>`).join("");
+  const ld = [{
+    "@context": "https://schema.org", "@type": "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
+    image: img ? [img] : undefined, datePublished: pub, dateModified: upd, mainEntityOfPage: url,
+    author: { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
+    publisher: { "@type": "Organization", name: s.name, url: `https://${s.domain}/` },
+    citation: sources.map((x) => x.url), keywords: (d.tags || []).join(", "),
+  }, {
+    "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: `https://${s.domain}/` },
+      { "@type": "ListItem", position: 2, name: "News", item: `${base}/` },
+      { "@type": "ListItem", position: 3, name: post.title, item: url }],
+  }];
+  if (faq.length) ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: String(f.a).replace(/\s*\[\d+\]/g, "") } })) });
+  const head = `<meta property="og:type" content="article"><meta property="og:title" content="${esc(post.title)}"><meta property="og:description" content="${esc(d.meta_description || post.dek)}">${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ""}
+<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>`;
+  const by = `<b>${esc(s.name)} Newsroom</b>${s.editor ? ` · Edited by ${esc(s.editor)}` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
+  const html = `${opts.banner || ""}<div class="prog" aria-hidden="true"><i></i></div>${header(s, base)}<main class="ag"><div></div><article class="art">
+<nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › <span>${esc(s.section)}</span></nav>
+<span class="chip">${esc(s.section)}</span><h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
+<div class="by">${by}</div>${shareBar(url, post.title)}
+<p class="disc">Drafted with AI from the sources listed below and reviewed by a human editor before publication. Not financial or professional advice.</p>
+${img ? `<figure><img src="/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">Image: ${esc(s.name)} / AI-generated illustration</span></figcaption></figure>` : ""}
+<div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
+<details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
+${body}
+${faqHtml}
+<div class="method"><b>How we report this</b><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability before a human editor approves it.</p></div>
+<div class="log"><b>Update log</b><ul>${log}</ul></div>
+<div class="srcs"><b>Sources</b><ol>${src}</ol></div>
+<div class="author"><b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p></div>
+${nlForm(s, "end", "Get this in your inbox tomorrow", `The Daily Brief from ${s.name}. Free, unsubscribe any time.`)}
+${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
+</article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol></nav></aside></main>
+<script>(()=>{const b=document.querySelector('.prog i'),a=document.querySelector('.art'),l=[...document.querySelectorAll('.rail a')];addEventListener('scroll',()=>{const r=a.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/(r.height-innerHeight)));b.style.transform='scaleX('+p+')';let c=null;for(const x of l){const t=document.querySelector(x.getAttribute('href'));if(t&&t.getBoundingClientRect().top<120)c=x}l.forEach(x=>x.classList.toggle('on',x===c))},{passive:true})})()</script>
+<div class="band"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn inv" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></div>
+${footer(s, base)}`;
+  return shell({ s, title: `${post.title} | ${s.name}`, desc: d.meta_description || post.dek, canonical: url, body: html, head, noindex: opts.noindex ?? !indexable(s) });
+}
+
+async function renderIndex(req, env, s) {
+  const base = siteBase(req, s);
+  const rows = (await env.DB.prepare("SELECT id,slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 40").bind(s.id).all()).results;
+  const list = rows.map((r) => `<a class="card-l" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="/img/${r.image_id}" alt="" width="400" height="225" loading="lazy">` : "<span></span>"}<div><span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small">${esc(fmtET(r.published_at))}</span></div></a>`).join("")
+    || `<p class="muted">No stories published yet.</p>`;
+  const body = `${header(s, base)}<main class="idx"><span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>${list}${nlForm(s, "end", "The Daily Brief", `The day's ${s.beat} in five minutes. Free.`)}</main>${footer(s, base)}`;
+  return shell({ s, title: `${s.name} News: ${s.beat}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: `${base}/`, body, noindex: !indexable(s),
+    head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">` });
+}
+
+async function renderFeed(req, env, s) {
+  const base = siteBase(req, s);
+  const rows = (await env.DB.prepare("SELECT slug,title,dek,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 30").bind(s.id).all()).results;
+  const items = rows.map((r) => `<item><title>${esc(r.title)}</title><link>${esc(base)}/${esc(r.slug)}</link><guid>${esc(base)}/${esc(r.slug)}</guid><pubDate>${new Date(r.published_at).toUTCString()}</pubDate><description>${esc(r.dek)}</description></item>`).join("");
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${esc(s.name)} News</title><link>${esc(base)}/</link><atom:link rel="self" href="${esc(base)}/feed.xml"/><atom:link rel="hub" href="${WEBSUB_HUB}"/><description>${esc(s.beat)}</description>${items}</channel></rss>`, { headers: { "content-type": "application/rss+xml; charset=utf-8" } });
+}
+
+async function renderSitemap(req, env) {
+  const sites = (await allSites(env)).filter(indexable);
+  let urls = [];
+  for (const s of sites) {
+    const base = siteBase(req, s);
+    urls.push(`<url><loc>${esc(base)}/</loc></url>`);
+    const rows = (await env.DB.prepare("SELECT slug,updated_at,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 1000").bind(s.id).all()).results;
+    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><lastmod>${esc(r.updated_at || r.published_at)}</lastmod></url>`));
+  }
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
+}
+
+// Google News sitemap: only stories from the last 48 hours, per Google's spec.
+async function renderNewsSitemap(req, env, only) {
+  const sites = (only ? [only] : await allSites(env)).filter(indexable);
+  const since = new Date(Date.now() - 48 * 3600e3).toISOString();
+  let urls = [];
+  for (const s of sites) {
+    const base = siteBase(req, s);
+    const rows = (await env.DB.prepare("SELECT slug,title,published_at FROM posts WHERE site=? AND status='published' AND published_at>=? ORDER BY published_at DESC LIMIT 1000").bind(s.id, since).all()).results;
+    urls = urls.concat(rows.map((r) => `<url><loc>${esc(base)}/${esc(r.slug)}</loc><news:news><news:publication><news:name>${esc(s.name)}</news:name><news:language>${esc((s.hl || "en").slice(0, 2))}</news:language></news:publication><news:publication_date>${esc(r.published_at)}</news:publication_date><news:title>${esc(r.title)}</news:title></news:news></url>`));
+  }
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">${urls.join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
+}
+
+// ---------- distribution ----------
+// Runs on approve. Search engines only accept pings for a real domain, so until base_url is set we just log it.
+const WEBSUB_HUB = "https://pubsubhubbub.appspot.com/";
+const indexNowKey = async (env) => (await hmac(env, "indexnow")).slice(0, 32);
+const logDist = (env, postId, channel, status, detail = "") =>
+  env.DB.prepare("INSERT INTO distribution (post_id, at, channel, status, detail) VALUES (?,?,?,?,?)").bind(postId, now(), channel, status, String(detail).slice(0, 300)).run();
+
+async function distribute(req, env, id) {
+  const post = await env.DB.prepare("SELECT id,site,slug FROM posts WHERE id=? AND status='published'").bind(id).first();
+  if (!post) return;
+  const s = await getSite(env, post.site);
+  if (!indexable(s)) return logDist(env, id, "all", "waiting", "No domain set (base_url empty), so nothing was pinged.");
+  const base = siteBase(req, s), url = `${base}/${post.slug}`, host = new URL(base).host;
+  const key = await indexNowKey(env);
+  const jobs = [
+    ["indexnow", fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ host, key, keyLocation: `${new URL(base).origin}/${key}.txt`, urlList: [url, `${base}/`] }) })],
+    ["websub", fetch(WEBSUB_HUB, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ "hub.mode": "publish", "hub.url": `${base}/feed.xml` }) })],
+  ];
+  for (const [ch, pr] of jobs) {
+    try { const r = await pr; await logDist(env, id, ch, r.ok ? "ok" : "error", `HTTP ${r.status}`); }
+    catch (e) { await logDist(env, id, ch, "error", e?.message || e); }
+  }
+  await logDist(env, id, "google-news", "ok", `Listed in ${base}/news-sitemap.xml (needs Publisher Center / Search Console verification once).`);
+}
+
+// ---------- admin ----------
+const adminShell = (title, body) => shell({ s: { accent: "#1d5bd6", accent_d: "#7aa7ff" }, title, noindex: true,
+  head: `<style>.adm{max-width:1100px;margin:0 auto;padding:24px 16px}.adm h1{font:700 28px 'Source Serif 4',serif;margin:0 0 4px}.pill{font:500 12px 'IBM Plex Mono',monospace;padding:2px 8px;border-radius:99px;background:var(--s-soft);border:1px solid var(--s-line)}.pass{color:#1a7f37}.fail{color:#c62828}.warn{color:#9a6700}.adm form.inline{display:inline}.adm input,.adm select{font:inherit;padding:7px 9px;border:1px solid var(--s-line);border-radius:6px;background:var(--s-bg);color:var(--s-ink);max-width:100%}.adm .btn.ghost{background:transparent;color:var(--s-ink);border:1px solid var(--s-line)}.adm nav.top{display:flex;gap:14px;margin:10px 0 20px;flex-wrap:wrap}.prevbar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.prevbar .btn{background:#fff;color:#111}.prevbar .btn.rej{background:#c62828;color:#fff}.qc{max-width:900px;margin:0 auto;padding:16px}</style>`,
+  body });
+
+const loginPage = (msg = "") => adminShell("AutoBlog admin", `<main class="adm"><h1>AutoBlog</h1><p class="muted">Enter the admin PIN.</p>${msg ? `<p class="fail">${esc(msg)}</p>` : ""}<form method="post" action="/admin/login"><input type="password" name="pin" autocomplete="current-password" aria-label="PIN" required> <button class="btn">Sign in</button></form></main>`);
+
+function qcTable(qc) {
+  const gates = qc?.gates || [];
+  return `<div class="tw"><table><thead><tr><th>Gate</th><th>Result</th><th>Detail</th></tr></thead><tbody>${gates.map((g) => `<tr><td>${esc(g.name)}</td><td class="${g.pass ? "pass" : g.warn ? "warn" : "fail"}">${g.pass ? "Pass" : g.warn ? "Check" : "Fail"}</td><td class="small">${esc(g.detail || "")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+async function adminHome(req, env) {
+  const url = new URL(req.url);
+  const status = url.searchParams.get("status") || "pending_review";
+  const sites = await allSites(env);
+  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const counts = Object.fromEntries((await env.DB.prepare("SELECT status, COUNT(*) n FROM posts GROUP BY status").all()).results.map((r) => [r.status, r.n]));
+  const rows = (await env.DB.prepare("SELECT id,site,title,status,created_at,published_at,qc,note FROM posts WHERE status=? ORDER BY created_at DESC LIMIT 100").bind(status).all()).results;
+  const tabs = ["pending_review", "published", "rejected_qc", "rejected"].map((t) => `<a href="/admin?status=${t}" ${t === status ? 'aria-current="page" style="font-weight:700"' : ""}>${t.replace("_", " ")} (${counts[t] || 0})</a>`).join("");
+  const list = rows.map((r) => {
+    const qc = parse(r.qc, {});
+    const passed = (qc.gates || []).filter((g) => g.pass).length;
+    return `<tr><td><span class="pill">${esc(byId[r.site]?.name || r.site)}</span></td><td><a href="/admin/p/${r.id}"><b>${esc(r.title)}</b></a>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td><td class="small">${passed}/${(qc.gates || []).length}</td><td class="small">${esc(fmtET(r.published_at || r.created_at))}</td>
+<td>${r.status === "pending_review" ? `<form class="inline" method="post" action="/admin/p/${r.id}/approve"><button class="btn sm">Approve</button></form> <form class="inline" method="post" action="/admin/p/${r.id}/reject"><button class="btn sm ghost">Reject</button></form>` : r.status === "published" ? `<a href="/news/${esc(r.site)}/" class="small">live</a> <form class="inline" method="post" action="/admin/p/${r.id}/unpublish"><button class="btn sm ghost">Unpublish</button></form>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">Nothing here.</td></tr>`;
+  const runs = (await env.DB.prepare("SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 12").all()).results;
+  const runList = runs.map((r) => `<tr><td class="small">${esc(fmtET(r.at))}</td><td><span class="pill">${esc(r.site)}</span></td><td class="small">${esc(r.summary)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">No cycles yet.</td></tr>`;
+  return adminShell("AutoBlog queue", `<main class="adm"><h1>AutoBlog</h1><p class="muted">Every draft waits here for a human. Nothing publishes without Approve.</p>
+<nav class="top">${tabs}<a href="/admin/sites">Site settings</a><a href="/admin/subscribers">Subscribers</a></nav>
+<div class="tw"><table><thead><tr><th>Site</th><th>Story</th><th>QC</th><th>Time</th><th></th></tr></thead><tbody>${list}</tbody></table></div>
+<h3 style="margin-top:32px">Recent cycles</h3><div class="tw"><table><tbody>${runList}</tbody></table></div></main>`);
+}
+
+const distTable = (rows) => !rows.length ? "" : `<details class="qc" open><summary><b>Distribution</b></summary><table>${rows.map((r) =>
+  `<tr><td>${esc(fmtET(r.at))}</td><td>${esc(r.channel)}</td><td class="${r.status === "ok" ? "pass" : r.status === "error" ? "fail" : ""}">${esc(r.status)}</td><td>${esc(r.detail)}</td></tr>`).join("")}</table></details>`;
+
+async function adminPreview(req, env, id) {
+  const post = await env.DB.prepare("SELECT * FROM posts WHERE id=?").bind(id).first();
+  if (!post) return new Response("Not found", { status: 404 });
+  const s = await getSite(env, post.site);
+  const qc = parse(post.qc, {});
+  const dist = (await env.DB.prepare("SELECT at,channel,status,detail FROM distribution WHERE post_id=? ORDER BY id").bind(id).all()).results;
+  const actions = post.status === "pending_review"
+    ? `<form class="inline" method="post" action="/admin/p/${post.id}/approve"><button class="btn sm">Approve and publish</button></form><form class="inline" method="post" action="/admin/p/${post.id}/reject"><button class="btn sm rej">Reject</button></form>`
+    : post.status === "published" ? `<form class="inline" method="post" action="/admin/p/${post.id}/unpublish"><button class="btn sm rej">Unpublish</button></form>` : "";
+  const banner = `<div class="prevbar"><a href="/admin" style="color:#fff">← Queue</a><b>${esc(post.status.replace("_", " "))}</b><span class="small">QC ${(qc.gates || []).filter((g) => g.pass).length}/${(qc.gates || []).length} · topic score ${esc(qc.score ?? "")}</span>${actions}</div>
+<details class="qc" open><summary><b>QC report</b> (check the image yourself: gate 7 is visual)</summary>${qcTable(qc)}</details>${distTable(dist)}`;
+  const html = renderArticle(req, s, { ...post, published_at: post.published_at || post.created_at }, [], { banner, noindex: true });
+  return new Response(html.replace("<style>", `<style>.prevbar{position:sticky;top:0;z-index:5;background:#111;color:#fff;padding:10px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.prevbar form{display:inline}.prevbar .btn{background:#fff;color:#111}.prevbar .rej{background:#c62828;color:#fff}.qc{max-width:900px;margin:0 auto;padding:16px}.pass{color:#1a7f37}.fail{color:#c62828}.warn{color:#9a6700}`), { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+const SITE_FIELDS = ["name", "domain", "accent", "accent_d", "ppd", "country", "lang", "hl", "gl", "range_hours", "feeds", "gnews", "keywords", "section", "beat", "cta_text", "cta_url", "cta_h", "cta_p", "enabled", "base_url", "editor", "corrections"];
+async function adminSites(env, msg = "") {
+  const sites = await allSites(env);
+  const forms = sites.map((s) => `<section style="border-top:1px solid var(--s-line);padding:18px 0"><h3 style="margin:0 0 10px"><span class="pill" style="border-color:${esc(s.accent)}">${esc(s.id)}</span> ${esc(s.name)}</h3>
+<form method="post" action="/admin/sites/${esc(s.id)}"><div class="tw"><table><tbody>${SITE_FIELDS.map((f) => `<tr><th><label for="${s.id}-${f}">${f}</label></th><td><input id="${s.id}-${f}" name="${f}" value="${esc(s[f])}" style="width:100%"></td></tr>`).join("")}
+<tr><th>require_approval</th><td>On (locked)</td></tr></tbody></table></div><button class="btn sm">Save ${esc(s.name)}</button></form></section>`).join("");
+  return adminShell("AutoBlog sites", `<main class="adm"><h1>Site settings</h1><nav class="top"><a href="/admin">← Queue</a></nav>${msg ? `<p class="pass">${esc(msg)}</p>` : ""}
+<p class="muted small">ppd = posts per day. range_hours = how fresh every source must be. feeds / gnews / keywords are JSON arrays. Leave base_url empty to keep pages noindex on workers.dev; set it only after the site is mounted on the real domain.</p>${forms}</main>`);
+}
+
+async function adminSubscribers(env) {
+  const rows = (await env.DB.prepare("SELECT site, COUNT(*) n, MAX(created_at) last FROM subscribers GROUP BY site").all()).results;
+  return adminShell("Subscribers", `<main class="adm"><h1>Subscribers</h1><nav class="top"><a href="/admin">← Queue</a></nav><p class="muted">Stored only. No newsletter is sent until a sending provider is connected.</p><table><tbody>${rows.map((r) => `<tr><td>${esc(r.site)}</td><td>${r.n}</td><td class="small">${esc(fmtET(r.last))}</td></tr>`).join("") || '<tr><td class="muted">None yet.</td></tr>'}</tbody></table></main>`);
+}
+
+// ---------- router ----------
+async function handle(req, env, ctx) {
+  const url = new URL(req.url);
+  const p = url.pathname;
+  const m = req.method;
+  const html = (h, status = 200, extra = {}) => new Response(h, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
+
+  // pipeline API
+  if (p.startsWith("/api/")) {
+    if (!bearerOk(req, env)) return json({ error: "unauthorized" }, 401);
+    if (p === "/api/ai/chat" && m === "POST") {
+      const b = await req.json();
+      const model = b.model === "check" ? CHECK_MODEL : WRITE_MODEL;
+      const r = await env.AI.run(model, { messages: b.messages, max_tokens: b.max_tokens || 2048, temperature: b.temperature ?? 0.4, ...(b.response_format ? { response_format: b.response_format } : {}) });
+      return json({ text: typeof r.response === "string" ? r.response : JSON.stringify(r.response), usage: r.usage || null });
+    }
+    if (p === "/api/ai/image" && m === "POST") {
+      const b = await req.json();
+      const r = await env.AI.run(IMAGE_MODEL, { prompt: b.prompt, steps: 6 });
+      return json({ image: r.image });
+    }
+    if (p === "/api/images" && m === "POST") {
+      const bytes = await req.arrayBuffer();
+      if (bytes.byteLength < 1000 || bytes.byteLength > 1900000) return json({ error: "bad size" }, 400);
+      const r = await env.DB.prepare("INSERT INTO images (mime, bytes, created_at) VALUES (?,?,?)").bind(req.headers.get("content-type") || "image/jpeg", bytes, now()).run();
+      return json({ id: r.meta.last_row_id });
+    }
+    if (p === "/api/sites") return json(await allSites(env));
+    if (p === "/api/recent") {
+      const site = url.searchParams.get("site");
+      const since = new Date(Date.now() - 864e5 * Number(url.searchParams.get("days") || 7)).toISOString();
+      const rows = (await env.DB.prepare("SELECT title, topic_key, status, created_at, sources FROM posts WHERE site=? AND created_at>? ORDER BY created_at DESC").bind(site, since).all()).results;
+      const dayStart = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
+      dayStart.setHours(0, 0, 0, 0);
+      const offset = new Date().getTime() - new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })).getTime();
+      const dayIso = new Date(dayStart.getTime() + offset).toISOString();
+      const today = rows.filter((r) => r.created_at >= dayIso && r.status !== "rejected_qc").length;
+      return json({ today, day_start: dayIso, recent: rows.map((r) => ({ title: r.title, topic_key: r.topic_key, status: r.status, urls: parse(r.sources, []).map((x) => x.url) })) });
+    }
+    if (p === "/api/drafts" && m === "POST") {
+      const b = await req.json();
+      const status = b.status === "rejected_qc" ? "rejected_qc" : "pending_review"; // the pipeline can never publish
+      let slug = String(b.slug || "story").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+      if (await env.DB.prepare("SELECT 1 FROM posts WHERE site=? AND slug=?").bind(b.site, slug).first()) slug += "-" + Date.now().toString(36).slice(-4);
+      const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,data,qc,image_id,topic_key,sources,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(b.site, slug, b.title, b.dek, status, now(), JSON.stringify(b.data || {}), JSON.stringify(b.qc || {}), b.image_id || null, b.topic_key || "", JSON.stringify(b.sources || []), b.note || "").run();
+      return json({ id: r.meta.last_row_id, slug, status });
+    }
+    if (p === "/api/runs" && m === "POST") {
+      const b = await req.json();
+      await env.DB.prepare("INSERT INTO runs (at, site, summary) VALUES (?,?,?)").bind(now(), b.site || "-", String(b.summary || "").slice(0, 500)).run();
+      await env.DB.prepare("DELETE FROM runs WHERE id < (SELECT MAX(id) - 500 FROM runs)").run();
+      return json({ ok: true });
+    }
+    return json({ error: "not found" }, 404);
+  }
+
+  // admin
+  if (p === "/admin/login" && m === "POST") {
+    const f = await req.formData();
+    if (!env.ADMIN_PIN || !safeEq(String(f.get("pin") || ""), env.ADMIN_PIN)) return html(loginPage("Wrong PIN."), 401);
+    const exp = Date.now() + 7 * 864e5;
+    return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": `ab_admin=${exp}.${await hmac(env, `admin|${exp}`)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800` } });
+  }
+  if (p === "/admin" || p.startsWith("/admin/")) {
+    if (!(await adminOk(req, env))) return html(loginPage(), 401, { "x-robots-tag": "noindex" });
+    if (p === "/admin") return html(await adminHome(req, env));
+    if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
+    if (p === "/admin/subscribers") return html(await adminSubscribers(env));
+    let mm = p.match(/^\/admin\/sites\/([a-z0-9]+)$/);
+    if (mm && m === "POST") {
+      const f = await req.formData();
+      const sets = [], vals = [];
+      for (const k of SITE_FIELDS) {
+        if (!f.has(k)) continue;
+        let v = String(f.get(k)).trim();
+        if (["feeds", "gnews", "keywords"].includes(k) && !Array.isArray(parse(v, null))) return html(await adminSites(env, `${k} must be a JSON array; nothing saved.`), 400);
+        if (["ppd", "range_hours", "enabled"].includes(k)) v = Math.max(0, Math.min(k === "range_hours" ? 720 : 48, parseInt(v, 10) || 0));
+        sets.push(`${k}=?`); vals.push(v);
+      }
+      await env.DB.prepare(`UPDATE sites SET ${sets.join(",")}, require_approval=1 WHERE id=?`).bind(...vals, mm[1]).run();
+      return html(await adminSites(env, `Saved ${mm[1]}.`));
+    }
+    mm = p.match(/^\/admin\/p\/(\d+)$/);
+    if (mm) return adminPreview(req, env, Number(mm[1]));
+    mm = p.match(/^\/admin\/p\/(\d+)\/(approve|reject|unpublish)$/);
+    if (mm && m === "POST") {
+      const [id, act] = [Number(mm[1]), mm[2]];
+      if (act === "approve") {
+        const r = await env.DB.prepare("UPDATE posts SET status='published', published_at=?, updated_at=? WHERE id=? AND status='pending_review'").bind(now(), now(), id).run();
+        if (r.meta?.changes) ctx.waitUntil(distribute(req, env, id));
+      }
+      if (act === "reject") await env.DB.prepare("UPDATE posts SET status='rejected', updated_at=? WHERE id=? AND status='pending_review'").bind(now(), id).run();
+      if (act === "unpublish") await env.DB.prepare("UPDATE posts SET status='pending_review', updated_at=? WHERE id=? AND status='published'").bind(now(), id).run();
+      return new Response(null, { status: 303, headers: { location: req.headers.get("referer")?.includes("/admin/p/") && act !== "reject" ? `/admin/p/${id}` : "/admin" } });
+    }
+    return html("Not found", 404);
+  }
+
+  // public
+  if (p === "/subscribe" && m === "POST") {
+    const f = await req.formData();
+    const email = String(f.get("email") || "").trim().toLowerCase();
+    const s = await getSite(env, String(f.get("site") || ""));
+    if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check your email address", body: `<main class="idx"><h1>That email address doesn't look right.</h1><p><a href="javascript:history.back()">Go back</a></p></main>`, noindex: true }), 400);
+    await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at) VALUES (?,?,?)").bind(s.id, email, now()).run();
+    const base = siteBase(req, s);
+    return html(shell({ s, title: "You're subscribed", noindex: true, body: `${header(s, base)}<main class="idx"><h1>You're on the list.</h1><p class="dek">The ${esc(s.name)} Daily Brief will reach ${esc(email)} once it launches.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
+  }
+  let mm = p.match(/^\/img\/(\d+)$/);
+  if (mm) {
+    const r = await env.DB.prepare("SELECT mime, bytes FROM images WHERE id=?").bind(Number(mm[1])).first();
+    if (!r) return new Response("Not found", { status: 404 });
+    return new Response(new Uint8Array(r.bytes), { headers: { "content-type": r.mime, "cache-control": "public, max-age=31536000, immutable" } });
+  }
+  if (p === "/sitemap.xml") return renderSitemap(req, env);
+  if (p === "/news-sitemap.xml") return renderNewsSitemap(req, env);
+  if (p === "/robots.txt") return new Response(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\nSitemap: ${url.origin}/news-sitemap.xml\n`);
+  if (/^\/[0-9a-f]{32}\.txt$/.test(p) && p.slice(1, 33) === (await indexNowKey(env))) return new Response(p.slice(1, 33));
+  mm = p.match(/^\/news\/([a-z0-9]+)(?:\/(.*))?$/);
+  if (mm) {
+    const s = await getSite(env, mm[1]);
+    if (!s) return html("Not found", 404);
+    const rest = (mm[2] || "").replace(/\/$/, "");
+    const robots = indexable(s) ? {} : { "x-robots-tag": "noindex" };
+    if (mm[2] === undefined) return Response.redirect(`${url.origin}/news/${s.id}/`, 301);
+    if (rest === "") return html(await renderIndex(req, env, s), 200, robots);
+    if (rest === "feed.xml") return renderFeed(req, env, s);
+    if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
+    const post = await env.DB.prepare("SELECT * FROM posts WHERE site=? AND slug=? AND status='published'").bind(s.id, rest).first();
+    if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
+    const related = (await env.DB.prepare("SELECT slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 3").bind(s.id, post.id).all()).results;
+    return html(renderArticle(req, s, post, related), 200, robots);
+  }
+  if (p === "/") {
+    const sites = await allSites(env);
+    return html(shell({ s: null, title: "AutoBlog", noindex: true, body: `<main class="idx"><h1>AutoBlog newsrooms</h1>${sites.map((s) => `<p><a href="/news/${esc(s.id)}/">${esc(s.name)} News</a> <span class="muted">· ${esc(s.beat)}</span></p>`).join("")}</main>` }), 200, { "x-robots-tag": "noindex" });
+  }
+  return html("Not found", 404);
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    try { return await handle(req, env, ctx); }
+    catch (e) { return json({ error: String(e?.message || e) }, 500); }
+  },
+};

@@ -1,0 +1,6 @@
+OWNER_SECRETS.md
+node_modules/
+.wrangler/
+.DS_Store
+__pycache__/
+*.dev.vars
