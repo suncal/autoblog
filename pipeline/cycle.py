@@ -404,7 +404,7 @@ Return ONLY a JSON object, no markdown fence:
  "takeaways": ["3-4 bullets, each one sentence with a citation"],
  "sections": [{{"h": "heading", "paras": ["paragraph 1 with [n] citations", "paragraph 2", "paragraph 3"]}}, ... 5 sections],
  "table": {{"caption": "...", "headers": ["..."], "rows": [["..."]]}} or null (only if the sources give comparable figures),
- "image_prompt": "editorial photograph description for an illustration: scene, light, mood; no text, no logos, no real people's faces",
+ "image_prompt": "a real-world scene a news photographer could shoot: objects, places, buildings or products, light and angle; NO people, faces or hands, no text, no logos",
  "image_alt": "short alt text", "caption": "one-line figure caption",
  "pull": "one striking sentence from your own article body, under 30 words, to use as a pull quote",
  "faq": [{{"q": "a question a reader would search for", "a": "2-3 sentence answer with [n] citations"}}, ... 3 items],
@@ -745,11 +745,74 @@ def qc(s, d, sources):
 
 
 # ---------- images ----------
-def make_image(s, d):
-    prompt = (d.get("image_prompt") or d.get("title")) + ". Editorial news photograph, natural light, shallow depth of field, 16:9, no text, no logos, no watermark."
-    r = api("/api/ai/image", {"prompt": prompt[:900]}, timeout=120)
-    raw = base64.b64decode(r["image"])
-    return api("/api/images", raw=raw, ctype="image/jpeg")["id"], len(raw)
+PEOPLE = r"\b(person|people|man|men|woman|women|child|children|kid|crowd|worker|workers|employee|executive|ceo|founder|trader|investor|businessman|businesswoman|face|faces|expression|smiling|portrait|hand|hands|someone|team|staff|customer|shopper|user|he|she|his|her|their)\b"
+STYLE = ("Real documentary photograph, shot on a full-frame camera with a 35mm lens, natural light, realistic textures, 16:9. "
+         "Empty, deserted, no pedestrians: no humans, no faces, no hands. No text, no letters, no numbers, no logos, no screens showing writing, no watermark.")
+IMG_CHECK = ('Inspect this image for a news article headlined "{t}". Answer ONLY JSON: {{"people": true/false (any human, face, hand or body part), '
+             '"cartoon": true/false (illustration, cartoon, 3D render, painting or plastic AI look instead of a real photograph), '
+             '"text": true/false (any readable letters, words, numbers or logos), "distorted": true/false (warped, melted or impossible objects), '
+             '"relevance": 1-5 (how well the scene fits the headline), "describe": "one short sentence"}}')
+
+
+def scene(d, avoid=""):
+    """Art-direct a people-free, photographable scene for the story (objects, places, buildings, products)."""
+    msg = (f"Headline: {d.get('title', '')}\nSummary: {d.get('dek', '')}\nWriter's idea: {d.get('image_prompt', '')}\n{avoid}\n\n"
+           "Describe ONE real-world scene a news photographer could shoot to illustrate this story, in 25-45 words. "
+           "Prefer a close-up still life of a symbolic object (coins, banknotes, a product, a device, a tool) or an empty interior, "
+           "building or landscape. NO people of any kind, and avoid anything that carries writing: no signs, billboards, screens, "
+           "documents, newspapers, charts or packaging. "
+           "Be concrete about the subject, setting, light and camera angle. Return only the description.")
+    try:
+        t = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 120, "temperature": 0.7}, timeout=60)["text"]
+    except Exception:
+        t = ""
+    t = re.sub(PEOPLE, "", t.strip().strip('"'), flags=re.I)
+    return re.sub(r"\s{2,}", " ", t) or "A quiet modern office desk with a closed laptop and coffee cup by a window at dawn"
+
+
+def check_image(d, b64):
+    """Vision QC: returns (hard, soft, verdict). Hard faults (people, cartoon, distorted) rule an image out;
+    soft ones (stray text, weak relevance) only lower its rank."""
+    try:
+        v = extract_json(api("/api/ai/vision", {"prompt": IMG_CHECK.format(t=d.get("title", "").replace('"', "'")), "image": b64}, timeout=90)["text"])
+    except Exception as e:
+        return [f"vision check failed ({type(e).__name__})"], [], {}
+    hard = [k for k in ("people", "cartoon", "distorted") if v.get(k) is True]
+    soft = ["text"] if v.get("text") is True else []
+    rel = int(v.get("relevance") or 0)
+    if rel < 2:
+        soft.append(f"off-topic ({rel}/5)")
+    return hard, soft, v
+
+
+def make_image(s, d, tries=3):
+    """Generate, inspect with a vision model, and retry with a new scene until a clean photo passes.
+    Returns (id, bytes, tries, problems, verdict, status) where status is pass, warn (best usable try) or fail."""
+    avoid, best = "", None
+    for n in range(1, tries + 1):
+        prompt = scene(d, avoid)
+        try:
+            r = api("/api/ai/image", {"prompt": (prompt + ". " + STYLE)[:900]}, timeout=120)
+        except Exception as e:
+            print(f"  image try {n}: generation error {getattr(e, 'code', type(e).__name__)}")
+            avoid = "Choose a simpler, different subject."
+            continue
+        hard, soft, v = check_image(d, r["image"])
+        why = hard + soft
+        print(f"  image try {n}: {'pass' if not why else 'reject ' + ', '.join(why)} | {v.get('describe', '')[:90]}")
+        rank = (not hard, not soft, int(v.get("relevance") or 0))
+        if best is None or rank > best[0]:
+            best = (rank, r["image"], why, v, prompt, "fail" if hard else "warn" if soft else "pass")
+        if not why:
+            break
+        avoid = f"A previous attempt was rejected for: {', '.join(why)}. Choose a different subject."
+    if not best:
+        raise RuntimeError(f"image generation failed {tries} times")
+    _, b64, why, v, prompt, status = best
+    raw = base64.b64decode(b64)
+    iid = api("/api/images", raw=raw, ctype="image/jpeg")["id"]
+    d["image_prompt"], d["image_check"] = prompt, {"tries": n, "problems": why, **v}
+    return iid, len(raw), n, why, v, status
 
 
 # ---------- cycle ----------
@@ -816,8 +879,15 @@ def run_site(s, args):
         image_id = None
         if ok:
             try:
-                image_id, size = make_image(s, d)
-                gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"AI illustration {size // 1024} KB, check it looks right"})
+                image_id, size, n, why, v, status = make_image(s, d)
+                seen = f"vision check: {v.get('describe', 'no description')} relevance {v.get('relevance', '?')}/5, {n} tr{'y' if n == 1 else 'ies'}"
+                if status == "fail":
+                    gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"rejected after {n} tries ({', '.join(why)}); {seen}"})
+                    ok = False
+                elif status == "warn":
+                    gates.insert(6, {"name": "7 Image", "pass": True, "warn": True, "detail": f"Best of {n} tries, no people, minor issue: {', '.join(why)}; {seen}"})
+                else:
+                    gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); {seen}"})
             except Exception as e:
                 gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"image failed: {e}"})
                 ok = False
