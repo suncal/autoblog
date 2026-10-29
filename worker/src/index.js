@@ -5,7 +5,7 @@ import CSS from "./site.css";
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
-const FONTS = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,650;8..60,700&display=swap";
+const FONTS = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,650;0,8..60,700;1,8..60,500&display=swap";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const now = () => new Date().toISOString();
@@ -84,6 +84,7 @@ const shareBar = (url, title) => {
   return `<div class="share" aria-label="Share"><a href="https://x.com/intent/post?url=${u}&text=${t}" target="_blank" rel="noopener">X</a><a href="https://www.linkedin.com/sharing/share-offsite/?url=${u}" target="_blank" rel="noopener">LinkedIn</a><a href="https://www.facebook.com/sharer/sharer.php?u=${u}" target="_blank" rel="noopener">Facebook</a><a href="mailto:?subject=${t}&body=${u}">Email</a><button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(url)}');this.textContent='Copied'">Copy link</button></div>`;
 };
 
+const cap = (t) => { t = String(t || "").trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
 function cite(text, nSources) {
   return esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (Number(n) >= 1 && Number(n) <= nSources ? `<sup><a href="#src-${n}">${n}</a></sup>` : ""));
 }
@@ -97,10 +98,10 @@ function renderArticle(req, s, post, related, opts = {}) {
   const upd = post.updated_at || pub;
   const sections = d.sections || [];
   const faq = (d.faq || []).filter((f) => f && f.q && f.a).slice(0, 5);
-  const toc = sections.map((x, i) => `<li><a href="#s${i}">${esc(x.h)}</a></li>`).join("") + (faq.length ? `<li><a href="#faq">FAQ</a></li>` : "");
+  const toc = sections.map((x, i) => `<li><a href="#s${i}">${esc(cap(x.h))}</a></li>`).join("") + (faq.length ? `<li><a href="#faq">FAQ</a></li>` : "");
   const faqHtml = faq.length ? `<section class="faq"><h2 id="faq">Frequently asked questions</h2>${faq.map((f) => `<details><summary>${esc(f.q)}</summary><p>${cite(f.a, sources.length)}</p></details>`).join("")}</section>` : "";
   const body = sections.map((x, i) => {
-    let h = `<h2 id="s${i}">${esc(x.h)}</h2>` + (x.paras || []).map((p) => `<p>${cite(p, sources.length)}</p>`).join("");
+    let h = `<h2 id="s${i}">${esc(cap(x.h))}</h2>` + (x.paras || []).map((p) => `<p>${cite(p, sources.length)}</p>`).join("");
     if (i === 0 && d.table && d.table.headers?.length) {
       h += `<div class="tw"><table><caption class="muted small">${esc(d.table.caption || "")}</caption><thead><tr>${d.table.headers.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${(d.table.rows || []).map((r) => `<tr>${r.map((c) => `<td>${cite(c, sources.length)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
     }

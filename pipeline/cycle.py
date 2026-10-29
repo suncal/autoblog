@@ -228,7 +228,7 @@ def article_text(url):
     try:
         p = PText()
         p.feed(http(url, timeout=15).decode("utf-8", "ignore"))
-        return " ".join(p.paras)[:5000]
+        return " ".join(p.paras)[:3500]
     except Exception:
         return ""
 
@@ -334,7 +334,7 @@ def write(s, sources, feedback=None):
     if feedback:
         msgs += [{"role": "assistant", "content": json.dumps(feedback["draft"])},
                  {"role": "user", "content": "An editor rejected this draft. Fix every problem and return the full corrected JSON, keeping 5 sections x 3 paragraphs x 3-4 short sentences:\n- " + "\n- ".join(feedback["problems"])}]
-    r = api("/api/ai/chat", {"messages": msgs, "max_tokens": 3600, "temperature": 0.3}, timeout=180)
+    r = api("/api/ai/chat", {"messages": msgs, "max_tokens": 3600, "temperature": 0.3 if feedback else 0.45}, timeout=180)
     try:
         return extract_json(r["text"]), r.get("usage") or {}
     except (ValueError, json.JSONDecodeError) as e:
@@ -402,7 +402,7 @@ def shingles(t, n=8):
 HINTS = {"3": "Remove or correct every number listed; use only figures printed in the sources.",
          "4": "Rewrite in your own words; do not reuse source phrasing.",
          "5": "Body must be 650-900 words: 5 sections x 3 paragraphs x 3-4 sentences, each sentence under 22 words.",
-         "6": "Remove the flagged words and keep a neutral, cited tone.",
+         "6": "Remove the flagged words and keep a neutral, cited tone. Never repeat a phrase or reuse a sentence opening; each paragraph must add a new fact, name, number or consequence, not restate the last one.",
          "8": "title 50-95 chars as a full news headline (subject, verb, key fact), meta_description 120-155 characters, 4-6 sections."}
 
 
@@ -432,6 +432,18 @@ def qc(s, d, sources):
     fp = re.findall(r"\b(I|we|We|our|Our|my|My|us)\b", clean(all_text(d)))
     prob = ([f"hype: {', '.join(hype)}"] if hype else []) + ([f"no citation in: {'; '.join(nocite)}"] if nocite else []) + \
            ([f"citations to missing sources: {badcite}"] if badcite else []) + ([f"first person: {', '.join(sorted(set(fp)))}"] if fp else [])
+    words = re.findall(r"[a-z']+", clean(body_text(d)).lower())
+    grams = {}
+    for i in range(len(words) - 3):
+        k = " ".join(words[i:i + 4])
+        grams[k] = grams.get(k, 0) + 1
+    rep = sorted((k for k, c in grams.items() if c >= 4), key=lambda k: -grams[k])
+    opens = {}
+    for sent in re.split(r"(?<=[.!?])\s+", clean(body_text(d))):
+        k = " ".join(re.findall(r"[a-z']+", sent.lower())[:3])
+        if k: opens[k] = opens.get(k, 0) + 1
+    rep_open = [k for k, c in opens.items() if c >= 3]
+    prob += ([f"repeated phrases: {'; '.join(rep[:5])}"] if rep else []) + ([f"sentences keep starting with: {'; '.join(rep_open[:5])}"] if rep_open else [])
     add("6 Editorial style", not prob, "; ".join(prob) or "neutral, cited, no hype")
     md, title = d.get("meta_description") or "", d.get("title") or ""
     secs = d.get("sections") or []
@@ -489,8 +501,11 @@ def run_site(s, args):
         gates = qc(s, d, sources)
         tries = 1
         fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
+        words1 = len(body_text(d).split())
         if fails:
-            d2, usage = write(s, sources, {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]})
+            # a stub draft anchors the model if fed back, so rewrite those from scratch
+            fb = None if words1 < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
+            d2, usage = write(s, sources, fb)
             g2 = qc(s, d2, sources)
             tries = 2
             if sum(x["pass"] for x in g2) >= sum(x["pass"] for x in gates):
@@ -513,7 +528,7 @@ def run_site(s, args):
         res = api("/api/drafts", {"site": s["id"], "slug": slugify(d.get("title", "story")), "title": d.get("title", "Untitled"), "dek": d.get("dek", ""),
                                  "status": "pending_review" if ok else "rejected_qc", "data": d, "image_id": image_id, "sources": srcs,
                                  "topic_key": " ".join(sorted(c["seed"]))[:300],
-                                 "qc": {"gates": gates, "score": c["score"], "tries": tries, "usage": usage},
+                                 "qc": {"gates": gates, "score": c["score"], "tries": tries, "words_first": words1, "usage": usage},
                                  "note": "" if ok else "failed: " + ", ".join(failed)})
         print(f"  -> draft #{res['id']} {res['status']}")
         if ok:
