@@ -1426,7 +1426,8 @@ async function handle(req, env, ctx) {
       dayStart.setHours(0, 0, 0, 0);
       const offset = new Date().getTime() - new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })).getTime();
       const dayIso = new Date(dayStart.getTime() + offset).toISOString();
-      const today = rows.filter((r) => r.created_at >= dayIso && r.status !== "rejected_qc").length;
+      // Only published posts use up the daily ceiling; drafts waiting for review, failed or rejected ones don't.
+      const today = rows.filter((r) => r.created_at >= dayIso && !["rejected_qc", "pending_review", "rejected"].includes(r.status)).length;
       return json({ today, day_start: dayIso, recent: rows.map((r) => ({ title: r.title, topic_key: r.topic_key, status: r.status, urls: parse(r.sources, []).map((x) => x.url) })) });
     }
     if (p === "/api/drafts" && m === "POST") {
@@ -1632,6 +1633,9 @@ export default {
     ctx.waitUntil(rankCheck(env));
     ctx.waitUntil(dispatchCycle(env).catch(() => {}));
     ctx.waitUntil(autoPublishHeld(env, ctx).catch(() => {}));
+    // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
+    ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
+      .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
     ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
   },
 };
