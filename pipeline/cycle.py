@@ -488,7 +488,7 @@ def vary_phrases(s, d):
         old, new = secs[i]["paras"][j], out.get(n, "")
         low = " ".join(re.findall(r"[a-z']+", clean(new).lower()))
         same_cites = set(re.findall(r"\[\d+\]", old)) <= set(re.findall(r"\[\d+\]", new))
-        if new and same_cites and numbers(new) <= numbers(old) and 0.7 <= len(new) / max(1, len(old)) <= 1.4 and sum(k in low for k in hs) < len(hs):
+        if new and same_cites and numbers(new) <= numbers(old) and 0.7 <= len(new) / max(1, len(old)) <= 1.4 and not any(k in low for k in hs):
             secs[i]["paras"][j] = new
             fixed += 1
     print(f"  rephrased {fixed}/{len(flagged)} paragraphs with repeated wording")
@@ -511,7 +511,7 @@ def polish(s, d):
                 d["title"] = t
         except Exception as e:
             print(f"  headline fix failed: {e}")
-    return vary_openers(s, vary_phrases(s, d))
+    return vary_openers(s, vary_phrases(s, vary_phrases(s, d)))
 
 
 def draft(s, sources, feedback=None):
