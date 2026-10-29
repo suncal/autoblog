@@ -1006,7 +1006,10 @@ async function sendHeld(env, kind) {
 
 // GitHub's own schedule never fires on this repo, so the Worker cron kicks the newsroom cycle at the top of each hour.
 async function dispatchCycle(env) {
-  if (!env.GH_DISPATCH_TOKEN || new Date().getUTCMinutes() >= 15) return;
+  // CYCLE_MINUTES: 30 = every Worker cron tick, 60 = hourly, 120 = every two hours (Actions minutes are the limit on a private repo)
+  const every = Math.max(30, Number(env.CYCLE_MINUTES) || 60), now = new Date();
+  const slot = Math.floor((now.getUTCHours() * 60 + now.getUTCMinutes()) / 30);
+  if (!env.GH_DISPATCH_TOKEN || slot % (every / 30 | 0)) return;
   await fetch("https://api.github.com/repos/suncal/autoblog/actions/workflows/cycle.yml/dispatches", {
     method: "POST", headers: { authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "autoblog-worker", "content-type": "application/json" },
     body: JSON.stringify({ ref: "main" }) });

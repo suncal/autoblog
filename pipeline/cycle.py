@@ -6,7 +6,7 @@ a clean pass auto-publishes, a pass with warnings lands as pending_review, a fai
 
   AUTOBLOG_URL=... AUTOBLOG_SECRET=... python3 pipeline/cycle.py [--site bp] [--force] [--dry]
 """
-import argparse, base64, datetime as dt, email.utils, html, html.parser, json, math, os, re, sys
+import argparse, base64, concurrent.futures, datetime as dt, email.utils, html, html.parser, io, json, math, os, re, sys, threading
 import urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
@@ -187,6 +187,7 @@ def cluster(items, recent):
 
 # ---------- search demand (free: Google Trends daily RSS + Google autocomplete) ----------
 _CACHE = {}
+LOCAL = threading.local()
 
 
 def trending(geo="US"):
@@ -636,14 +637,7 @@ def polish(s, d):
     d["meta_description"] = m
     for sec in d.get("sections") or []:
         sec["paras"] = [re.sub(r"\b(In conclusion|In summary|To sum up|Overall),\s*(\w)", lambda k: k.group(2).upper(), str(p)) for p in sec.get("paras") or []]
-    if len(d.get("title", "")) < 45:
-        try:
-            r = api("/api/ai/chat", {"messages": [{"role": "user", "content": f"Rewrite this news headline as a full headline of 55-90 characters: subject + verb + the key fact or number, sentence case, no clickbait, only facts from the summary. Return only the headline.\nHeadline: {d.get('title', '')}\nSummary: {d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"}], "max_tokens": 60, "temperature": 0.3}, timeout=60)
-            t = re.sub(r"\s*\[\d+\]", "", r["text"]).strip().strip('"').strip()
-            if 45 <= len(t) <= 110:
-                d["title"] = t
-        except Exception as e:
-            print(f"  headline fix failed: {e}")
+    fix_headline(d)
     d["title"] = recase(d.get("title", ""))
     for sec in d.get("sections") or []:
         sec["h"] = recase(sec.get("h", ""))
@@ -658,6 +652,82 @@ def recase(t):
     for a in ACRONYMS:
         t = re.sub(rf"(?<![\w.]){re.escape(a)}(?![\w])", a, t, flags=re.I)
     return t[:1].upper() + t[1:]
+
+
+def fix_headline(d):
+    """Headlines outside 45-110 characters fail schema; ask for a better one instead of rewriting the article."""
+    for _ in range(2):
+        n = len(d.get("title", ""))
+        if 45 <= n <= 110:
+            return d
+        want = "a full headline of 55-90 characters: subject + verb + the key fact or number" if n < 45 else "a shorter headline of 60-95 characters that keeps the subject, verb and key fact"
+        try:
+            r = api("/api/ai/chat", {"messages": [{"role": "user", "content": f"Rewrite this news headline as {want}, sentence case, no clickbait, only facts from the summary. Return only the headline.\nHeadline: {d.get('title', '')}\nSummary: {d.get('dek', '')} {' '.join(d.get('takeaways') or [])}"}], "max_tokens": 60, "temperature": 0.3}, timeout=60)
+            t = re.sub(r"\s*\[\d+\]", "", r["text"]).strip().strip('"').strip()
+            if 45 <= len(t) <= 110:
+                d["title"] = recase(t)
+        except Exception as e:
+            print(f"  headline fix failed: {e}")
+    return d
+
+
+def fix_schema(d):
+    """Final title/meta lengths, run after keyword_lead so a good article is never lost to a character count."""
+    m = fit_meta(d.get("meta_description"))
+    if len(m) < 110:
+        parts = [m] if m else []
+        for x in [d.get("dek", "")] + list(d.get("takeaways") or []) + [clean(p) for sec in d.get("sections") or [] for p in (sec.get("paras") or [])[:1]]:
+            x = re.sub(r"\s*\[\d+\]", "", x or "").strip()
+            if x and x.lower() not in " ".join(parts).lower():
+                parts.append(x if x.endswith((".", "!", "?")) else x + ".")
+            if len(" ".join(parts)) >= 120:
+                break
+        m = fit_meta(" ".join(parts))
+    d["meta_description"] = m
+    return fix_headline(d)
+
+
+FOREIGN = r"[£€¥₹]|\b(?:crores?|lakhs?|Rs\.?|INR|GBP|EUR|JPY|CNY|AED|euros?|pounds sterling|yen|yuan|dirhams?)\b"
+
+
+def simplify(s, d):
+    """Split long sentences in the paragraphs that drag readability down; facts and citations stay."""
+    flagged = [(i, j) for i, sec in enumerate(d.get("sections") or []) for j, p in enumerate(sec.get("paras") or [])
+               if (lambda f: f[0] < 40 or f[1] > 22)(flesch(clean(p)))]
+    if not flagged:
+        return d
+    items = [{"id": n, "paragraph": d["sections"][i]["paras"][j]} for n, (i, j) in enumerate(flagged[:10])]
+    msg = ("You are a copy editor. Rewrite each paragraph in plain news English: split every sentence longer than 20 words into two, prefer short common words, "
+           "keep every fact, number, name and [n] citation exactly, add nothing, keep about the same length.\n\n"
+           + json.dumps(items, ensure_ascii=False) + '\n\nReturn ONLY JSON: {"paras": [{"id": 0, "text": "..."}, ...]}')
+    try:
+        r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 2400, "temperature": 0.3}, timeout=150)
+        out = {int(x["id"]): str(x["text"]) for x in extract_json(r["text"]).get("paras") or [] if "id" in x and "text" in x}
+    except Exception as e:
+        print(f"  simplify failed: {type(e).__name__}")
+        return d
+    for n, (i, j) in enumerate(flagged[:10]):
+        new = out.get(n)
+        old = d["sections"][i]["paras"][j]
+        if new and numbers(new) <= numbers(old) and len(new.split()) >= 0.8 * len(old.split()):
+            d["sections"][i]["paras"][j] = new
+    return d
+
+
+def repair(s, d, sources, fails):
+    """Targeted fixes for the gates a whole rewrite tends to break again: length, readability, style, currency, schema."""
+    names = {x["name"][0] for x in fails}
+    if "C" in names:
+        for sec in d.get("sections") or []:
+            sec["paras"] = [" ".join(x for x in re.split(r"(?<=[.!?])\s+", str(p)) if not re.search(FOREIGN, x)) for p in sec.get("paras") or []]
+        d["takeaways"] = [x for x in d.get("takeaways") or [] if not re.search(FOREIGN, x)]
+    if "5" in names:
+        if len(body_text(d).split()) < 560 and len(d.get("sections") or []) >= 3:
+            d = expand(s, sources, d)[0]
+        d = simplify(s, d)
+    if names & {"5", "6", "C"}:
+        d = vary_openers(s, vary_phrases(s, d))
+    return fix_schema(d)
 
 
 def draft(s, sources, feedback=None):
@@ -982,8 +1052,8 @@ def run_site(s, args):
     print(f"  {len(items)} fresh items, {len(cl)} candidate stories with 3+ publishers, {len(trending())} trending searches today")
     if not cl:
         return f"no qualifying story ({len(items)} items, none with 3+ publishers that isn't already covered)"
-    writes = 0
-    for c in cl[:4]:  # thin stories are skipped free; at most two writes per site per cycle to protect the AI budget
+    writes, done, goal = 0, [], min(need, 3)
+    for c in cl[:8]:  # thin stories are skipped free; up to three good posts and five writes per site per cycle (Workers AI free budget)
         sources = build_sources(c)
         # Google News items only corroborate; at least two sources need readable article text
         if sum(x["full"] for x in sources) < 2 or sum(len(x["text"]) for x in sources) < 1200:
@@ -994,12 +1064,15 @@ def run_site(s, args):
         print(f'  demand: +{dem["boost"]} keyword "{dem["keyword"]}" trend "{dem["trend"]}" ~{dem["traffic"]} | {len(dem["related"])} autocomplete')
         if args.dry:
             return "dry run: " + sources[0]["title"][:120]
-        if writes == 2:
+        if writes == 5 or len(done) >= goal:
             break
         writes += 1
         try:
             d, usage = draft(s, sources)
-            d = keyword_lead(d, dem)
+            if len(d.get("sections") or []) < 3 or len(body_text(d).split()) < 350:
+                print("  stub draft, writing again")
+                d, usage = draft(s, sources)
+            d = fix_schema(keyword_lead(d, dem))
         except Exception as e:
             print(f"  write failed, next story: {type(e).__name__}: {str(e)[:120]}")
             continue
@@ -1007,13 +1080,28 @@ def run_site(s, args):
         tries = 1
         fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
         words1 = len(body_text(d).split())
+        # cheap targeted repair first: most losses are length, readability, style or schema, which a full rewrite tends to break again
+        if fails and not any(x["name"][0] in "34" for x in fails):
+            try:
+                d2 = repair(s, json.loads(json.dumps(d)), sources, fails)
+                g2 = qc(s, d2, sources)
+                if sum(x["pass"] for x in g2) >= sum(x["pass"] for x in gates):
+                    d, gates = d2, g2
+                    fails = [x for x in gates if not x["pass"] and not x["name"].startswith(("1", "2"))]
+                    print(f"  repaired, {len(fails)} gate(s) left")
+            except Exception as e:
+                print(f"  repair failed: {type(e).__name__}")
         # up to two rewrites, each fed only the problems still left
         while fails and tries < 3:
             # a stub draft anchors the model if fed back, so rewrite those from scratch
             fb = None if len(body_text(d).split()) < 350 else {"draft": d, "problems": [f"{x['name']}: {x['detail']}. {HINTS.get(x['name'][0], '')}" for x in fails]}
             try:
                 d2, usage = draft(s, sources, fb)
-                d2 = keyword_lead(d2, dem)
+                d2 = fix_schema(keyword_lead(d2, dem))
+                g2 = qc(s, d2, sources)
+                f2 = [x for x in g2 if not x["pass"] and not x["name"].startswith(("1", "2"))]
+                if f2 and not any(x["name"][0] in "34" for x in f2):
+                    d2 = repair(s, d2, sources, f2)
             except Exception as e:
                 print(f"  redraft failed: {type(e).__name__}")
                 d2 = d
@@ -1065,7 +1153,9 @@ def run_site(s, args):
                                  "note": "" if ok else "failed: " + ", ".join(failed)})
         print(f"  -> draft #{res['id']} {res['status']}")
         if ok:
-            return f"{'published' if res['status'] == 'published' else 'drafted for review'} #{res['id']}: {d.get('title', '')[:90]}"
+            done.append(f"{'published' if res['status'] == 'published' else 'drafted for review'} #{res['id']}: {d.get('title', '')[:90]}")
+    if done:
+        return " | ".join(done)
     return "attempted, drafts failed QC (see rejected_qc)" if writes else "no story with enough readable source text"
 
 
@@ -1077,9 +1167,18 @@ def main():
     args = ap.parse_args()
     if not SECRET:
         sys.exit("AUTOBLOG_SECRET missing")
-    for s in api("/api/sites"):
-        if args.site and s["id"] != args.site or not args.site and not int(s["enabled"]):
-            continue
+    sites = [s for s in api("/api/sites") if (s["id"] == args.site if args.site else int(s["enabled"]))]
+    real = sys.stdout
+
+    class Out:  # each site thread logs to its own buffer so the Actions log stays readable
+        def write(self, t):
+            (getattr(LOCAL, "buf", None) or real).write(t)
+
+        def flush(self):
+            real.flush()
+
+    def one(s):
+        LOCAL.buf = io.StringIO()
         print(f"[{s['id']}] {s['name']}")
         try:
             summary = run_site(s, args)
@@ -1087,7 +1186,19 @@ def main():
             summary = f"error: {type(e).__name__}: {str(e)[:200]}"
         print("  " + summary)
         if not args.dry:
-            api("/api/runs", {"site": s["id"], "summary": summary})
+            try:
+                api("/api/runs", {"site": s["id"], "summary": summary})
+            except Exception as e:
+                print(f"  run log failed: {e}")
+        out, LOCAL.buf = LOCAL.buf.getvalue(), None
+        real.write(out)
+        real.flush()
+
+    sys.stdout = Out()
+    # sites run side by side: the wait is network and Workers AI, so this cuts Actions minutes roughly by the site count
+    with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("SITE_WORKERS", "7"))) as ex:
+        list(ex.map(one, sites))
+    sys.stdout = real
 
 
 if __name__ == "__main__":
