@@ -111,7 +111,7 @@ function header(s, base) {
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 function cdHeader(s, base, day) {
   const b = esc(base);
-  const links = [["Latest", `${b}/`], ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/#${deskId(n)}`]), ["Write for us", `${b}/contribute`]];
+  const links = [["Latest", `${b}/`], ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
   return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/contribute?kind=ad">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/contribute?kind=ad">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="btn sm cdm-gh" href="${b}/contribute?kind=ad">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s)}`;
 }
@@ -141,6 +141,56 @@ ${desks.length ? `<p>Stories are filed under ${desks.length} desks: ${desks.map(
 <p>Spotted an error, or want to reach the editor? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. Corrections are made openly and noted in the story's update log.</p></div>
 <p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}`;
 }
+// Section, About and legal pages. Every desk in DESKS gets its own page at /<desk-slug>.
+const deskSlug = (n) => n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const deskByslug = (s, slug) => (DESKS[s.id] || []).find(([n]) => deskSlug(n) === slug);
+const DESK_DEK = {
+  cr: { Policy: "Regulation, enforcement, ETFs, tax and the courts: how governments are shaping crypto.", DeFi: "Protocols, stablecoins, staking, Ethereum and layer 2s, plus the hacks and exploits that hit them.", Markets: "Bitcoin, Ether and the wider crypto market: prices, flows, companies and the deals moving them." },
+};
+async function deskPage(req, env, s, base, name) {
+  const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => deskFor(s, r, {}) === name).slice(0, 60);
+  const dek = (DESK_DEK[s.id] || {})[name] || `The latest ${name} stories from ${s.name} News.`;
+  const [lead, ...rest] = rows;
+  const tile = (r) => `<a href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" width="400" height="225" loading="lazy">` : '<span class="ph"></span>'}<b>${esc(r.title)}</b><time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></a>`;
+  const list = lead ? `${card(req, s, base, lead, true)}${rest.length ? `<section class="cd-row"><h2 class="kick">More ${esc(name)}</h2><div class="cd-g">${rest.map(tile).join("")}</div></section>` : ""}` : `<p class="muted">No ${esc(name)} stories yet. New ones appear here as soon as they're published. <a href="${esc(base)}/">See the latest news</a></p>`;
+  return `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}`;
+}
+function aboutPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
+  const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`);
+  const noCalls = s.id === "cr" ? " We report the news. We don't make price predictions or tell anyone to buy or sell." : "";
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">About</span><h1>About ${esc(s.name)} News</h1><p class="dek">${esc(s.name)} News covers ${esc(s.beat || "the news")}, fast and with sources on every story.</p>
+<div class="method"><p><b>What we cover.</b> ${desks.length ? `Stories are filed under ${desks.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : ""} US news comes first, then the world stories that matter to US readers.${noCalls}</p>
+<p><b>How a story gets made.</b> We only write a story once at least three independent publishers have reported it. Drafts are written with AI assistance from those reports, then checked by automated gates for accuracy against the sources, originality and readability. The editor reviews every story a gate flags before it runs, and every figure links to the source it came from.</p>
+${s.editor ? `<p><b>Who runs it.</b> ${esc(s.name)} News is run by one independent editor who writes as <a href="${b}/editor">${esc(s.editor)}</a>, a pen name. There's no staff of different writers behind the bylines.</p>` : ""}
+<p><b>Corrections.</b> Spotted an error? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. We fix mistakes openly and note the change in the story's update log.</p>
+<p><b>Work with us.</b> <a href="${b}/contribute">Submit an article or story tip</a>, or <a href="${b}/contribute?kind=ad">ask about advertising</a>. Sponsored placements are always labeled as ads.</p></div>
+<p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
+}
+function privacyPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Legal</span><h1>Privacy policy</h1><p class="dek">What ${esc(s.name)} News collects, why, and what we never do with it.</p>
+<div class="method"><p><b>No ad or tracking cookies.</b> This site sets no cookies for advertising and runs no third-party ad networks.</p>
+<p><b>Reading statistics.</b> Our own first-party counter keeps a random visitor ID in your browser's local storage and a random visit ID in session storage. With each page view it records the page, the referring page, your browser language, screen width, any campaign tags in the link and time on page. Our host, Cloudflare, tells us the approximate location of the request (country, region, city and time zone), the network it came from, and the device, browser and operating system. We use this only to see which stories people read. We don't sell it or share it.</p>
+<p><b>The Daily Brief.</b> If you subscribe we store your email address and use it only to send the Brief. We never share it.</p>
+<p><b>Messages you send us.</b> If you use the submit-an-article or advertising form we store your name, email, company, link and message so the editor can reply. We use them for nothing else.</p>
+<p><b>Other services.</b> Fonts load from Google Fonts, which receives your IP address when it serves them. Links to source articles take you to other publishers, whose own policies apply.</p>
+<p><b>Your choices.</b> To have your subscriber address, form message or reading data deleted, email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. Clearing your browser's site data removes the visitor ID.</p></div>
+<p><a href="${b}/">Back to the news</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
+}
+function termsPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
+  const fin = ["cr", "ld"].includes(s.id) ? `<p><b>Not financial advice.</b> Nothing on ${esc(s.name)} is investment, tax or legal advice, and nothing here is a recommendation to buy, sell or hold any asset.${s.id === "cr" ? " Crypto assets are volatile and you can lose all of your money." : ""} Do your own research and talk to a licensed professional before you invest.</p>` : `<p><b>Information only.</b> Stories are news, not professional advice. Talk to a qualified professional before acting on anything you read here.</p>`;
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Legal</span><h1>Terms of use</h1><p class="dek">The plain-English rules for reading and using ${esc(s.name)} News.</p>
+<div class="method">${fin}
+<p><b>Accuracy.</b> Every story is built from at least three independent publishers and every figure is cited, but news moves fast and sources can be wrong. We correct errors openly; tell us at <a href="mailto:${esc(mail)}">${esc(mail)}</a>.</p>
+<p><b>AI assistance.</b> Stories are drafted with AI assistance and checked by automated gates and the editor before they run.</p>
+<p><b>Advertising.</b> Sponsored placements and house ads are always labeled. Advertisers never see or shape our stories before they run.</p>
+<p><b>Using our content.</b> You're welcome to link to and quote short passages from our stories with credit and a link. Please don't republish whole articles without permission.</p>
+<p><b>Links.</b> We link to other publishers so you can check our sources. We don't control those sites.</p>
+<p><b>Changes.</b> We may update these terms; the current version always lives on this page.</p></div>
+<p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a></p></main>${footer(s, base)}`;
+}
 function contributePage(s, base, kind, msg = "") {
   const ad = kind === "ad";
   const opt = (v, l) => `<label class="ct-opt"><input type="radio" name="kind" value="${v}"${(v === "ad") === ad ? " checked" : ""}> ${l}</label>`;
@@ -162,8 +212,8 @@ function footer(s, base) {
 }
 function cdFooter(s, base, mail) {
   const b = esc(base), beat = esc(s.beat || "news");
-  const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/#${deskId(n)}">${esc(n)}</a>`).join("");
-  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="https://${esc(s.domain)}/">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/contribute?kind=ad">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
+  const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`).join("");
+  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/contribute?kind=ad">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 // Newsletter card; the preview shows real recent headlines, nothing invented.
 const nlForm = (s, id, h, p, heads = []) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
@@ -301,9 +351,9 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const sm = rest[0], latest = rest.slice(1, 8), trail = rest.slice(8, 11), below = rest.slice(11);
     const groups = (DESKS[s.id] || []).map(([n]) => [n, below.filter((r) => deskFor(s, r, {}) === n)]).filter(([, l]) => l.length);
     const left = `<aside class="cd-left">${sm ? `<a class="cd-sm" href="${lnk(sm)}">${img(sm, 400, 225)}<b>${esc(sm.title)}</b></a>` : ""}<div class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time><b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</div></aside>`;
-    const center = `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span><h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div><b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
+    const center = lead && `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span><h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div><b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
     const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}${sideAd(s, "mini")}</aside></section>` : "";
-    const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick">${esc(n)}</h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
+    const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick"><a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a></h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
     const h1 = `<h1 class="cd-h1">${esc(s.name)} News${page > 1 ? ` <span class="muted">· page ${page}</span>` : ""}</h1>`;
     cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${rowsHtml}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
   }
@@ -1408,6 +1458,10 @@ async function handle(req, env, ctx) {
     if (rest === "feed.xml") return renderFeed(req, env, s);
     if (rest === "favicon.svg" || rest === "favicon.ico") return new Response(favicon(s), { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
     if (rest === "editor" && s.editor) return html(shell({ s, title: `About the editor, ${s.editor} | ${s.name}`, desc: `${s.editor} is the pen name of the independent editor who runs ${s.name} News.`, body: await editorPage(req, env, s, siteBase(req, s)) }), 200, robots);
+    const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
+    if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    const desk = deskByslug(s, rest);
+    if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, body: await deskPage(req, env, s, base, desk[0]), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "contribute") {
       const base = siteBase(req, s);
       if (m !== "POST") return html(shell({ s, title: `Write for or advertise with ${s.name}`, body: contributePage(s, base, url.searchParams.get("kind")) }), 200, robots);
