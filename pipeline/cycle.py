@@ -439,6 +439,62 @@ def vary_openers(s, d):
     return d
 
 
+def phrase_problems(d):
+    """4-word phrases used 4+ times and 3-word sentence starts used 3+ times, across the whole article."""
+    words = re.findall(r"[a-z']+", clean(body_text(d)).lower())
+    grams = {}
+    for i in range(len(words) - 3):
+        k = " ".join(words[i:i + 4])
+        grams[k] = grams.get(k, 0) + 1
+    rep = sorted((k for k, c in grams.items() if c >= 4), key=lambda k: -grams[k])
+    opens = {}
+    for sent in re.split(r"(?<=[.!?])\s+", clean(body_text(d))):
+        k = " ".join(re.findall(r"[a-z']+", sent.lower())[:3])
+        if k: opens[k] = opens.get(k, 0) + 1
+    return rep, [k for k, c in opens.items() if c >= 3]
+
+
+def vary_phrases(s, d):
+    """Rewrite paragraphs that reuse a stock phrase or sentence start; the first use of each stays."""
+    rep, rep_open = phrase_problems(d)
+    if not rep and not rep_open:
+        return d
+    secs, seen, flagged = d["sections"], set(), []
+    for i, sec in enumerate(secs):
+        for j, p in enumerate(sec.get("paras") or []):
+            low = " ".join(re.findall(r"[a-z']+", clean(p).lower()))
+            starts = {" ".join(re.findall(r"[a-z']+", x.lower())[:3]) for x in re.split(r"(?<=[.!?])\s+", clean(p))}
+            hits = [k for k in rep if k in low] + [k for k in rep_open if k in starts]
+            if any(k in seen for k in hits):
+                flagged.append((i, j, [k for k in hits if k in seen]))
+            seen |= set(hits)
+    if not flagged:
+        return d
+    items = [{"id": n, "avoid": hs, "paragraph": secs[i]["paras"][j]} for n, (i, j, hs) in enumerate(flagged)]
+    msg = ("You are a copy editor making a news article read like a human reporter wrote it. Each paragraph below repeats wording already used earlier in the "
+           "article. Rewrite each one so it does NOT contain any phrase in its \"avoid\" list and no sentence starts with those words. Say the same thing in fresh, "
+           "plain words: use a pronoun or short name instead of repeating a full name, and replace filler links like \"as a result\" or \"this has led to\" with a "
+           "specific verb. Keep every fact, number, name and [n] citation exactly; do not add facts. Keep the same length and keep the first word different from "
+           "the original's first word only if needed.\n\n"
+           + json.dumps(items, ensure_ascii=False) + '\n\nReturn ONLY JSON: {"paras": [{"id": 0, "text": "..."}, ...]}')
+    try:
+        r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 3000, "temperature": 0.6}, timeout=150)
+        out = {int(x["id"]): str(x["text"]) for x in extract_json(r["text"]).get("paras") or [] if "id" in x and "text" in x}
+    except Exception as e:
+        print(f"  phrase rewrite failed: {type(e).__name__}")
+        return d
+    fixed = 0
+    for n, (i, j, hs) in enumerate(flagged):
+        old, new = secs[i]["paras"][j], out.get(n, "")
+        low = " ".join(re.findall(r"[a-z']+", clean(new).lower()))
+        same_cites = set(re.findall(r"\[\d+\]", old)) <= set(re.findall(r"\[\d+\]", new))
+        if new and same_cites and numbers(new) <= numbers(old) and 0.7 <= len(new) / max(1, len(old)) <= 1.4 and sum(k in low for k in hs) < len(hs):
+            secs[i]["paras"][j] = new
+            fixed += 1
+    print(f"  rephrased {fixed}/{len(flagged)} paragraphs with repeated wording")
+    return d
+
+
 def polish(s, d):
     """Mechanical fixes the model keeps missing, so QC judges the writing, not the formatting."""
     m = fit_meta(d.get("meta_description"))
@@ -455,7 +511,7 @@ def polish(s, d):
                 d["title"] = t
         except Exception as e:
             print(f"  headline fix failed: {e}")
-    return vary_openers(s, d)
+    return vary_openers(s, vary_phrases(s, d))
 
 
 def draft(s, sources, feedback=None):
@@ -554,17 +610,7 @@ def qc(s, d, sources):
     fp = re.findall(r"\b(I|we|We|our|Our|my|My|us)\b", clean(all_text(d)))
     prob = ([f"hype: {', '.join(hype)}"] if hype else []) + ([f"no citation in: {'; '.join(nocite)}"] if nocite else []) + \
            ([f"citations to missing sources: {badcite}"] if badcite else []) + ([f"first person: {', '.join(sorted(set(fp)))}"] if fp else [])
-    words = re.findall(r"[a-z']+", clean(body_text(d)).lower())
-    grams = {}
-    for i in range(len(words) - 3):
-        k = " ".join(words[i:i + 4])
-        grams[k] = grams.get(k, 0) + 1
-    rep = sorted((k for k, c in grams.items() if c >= 4), key=lambda k: -grams[k])
-    opens = {}
-    for sent in re.split(r"(?<=[.!?])\s+", clean(body_text(d))):
-        k = " ".join(re.findall(r"[a-z']+", sent.lower())[:3])
-        if k: opens[k] = opens.get(k, 0) + 1
-    rep_open = [k for k, c in opens.items() if c >= 3]
+    rep, rep_open = phrase_problems(d)
     para_rep = opener_problems(d)[1]
     if len(para_rep) >= 2:
         prob.append(f"paragraphs keep opening with the same word: {', '.join(para_rep[:6])}")
