@@ -641,7 +641,20 @@ def polish(s, d):
                 d["title"] = t
         except Exception as e:
             print(f"  headline fix failed: {e}")
+    d["title"] = recase(d.get("title", ""))
+    for sec in d.get("sections") or []:
+        sec["h"] = recase(sec.get("h", ""))
     return vary_openers(s, vary_openers(s, vary_phrases(s, vary_phrases(s, d))))
+
+
+ACRONYMS = ["US", "U.S.", "UK", "EU", "GDP", "CPI", "ETF", "ETFs", "SEC", "CFTC", "IRS", "IPO", "AI", "CEO", "CFO", "DeFi", "NFT", "NFTs", "BTC", "ETH", "XRP", "SOL", "USDC", "USDT", "FOMC", "Fed", "Federal Reserve", "Treasury", "Congress", "Senate", "Nasdaq", "S&P"]
+
+
+def recase(t):
+    """Sentence-case output from the model drops acronyms and proper nouns ("us economic data", "Gdp"); put them back."""
+    for a in ACRONYMS:
+        t = re.sub(rf"(?<![\w.]){re.escape(a)}(?![\w])", a, t, flags=re.I)
+    return t[:1].upper() + t[1:]
 
 
 def draft(s, sources, feedback=None):
