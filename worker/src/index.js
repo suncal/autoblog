@@ -43,13 +43,18 @@ const imgBase = (req, s) => (s.base_url ? siteBase(req, s) : "");
 const basePath = (s) => new URL(s.base_url).pathname.replace(/\/$/, "");
 
 // ---------- rendering ----------
+// Index: append the next page when the "More stories" link nears the viewport. The link stays as the crawlable fallback.
+const FEED_JS = "(()=>{const f=document.querySelector('.feed');if(!f||!('IntersectionObserver'in window))return;let busy=0;const io=new IntersectionObserver(async e=>{const a=f.querySelector('a.more');if(!e[0].isIntersecting||busy||!a)return;busy=1;a.classList.add('ld');a.textContent='Loading more stories';try{const u=new URL(a.href);u.searchParams.set('partial','1');const r=await fetch(u);if(!r.ok)throw 0;const t=document.createElement('template');t.innerHTML=await r.text();io.unobserve(a);a.replaceWith(t.content);const n=f.querySelector('a.more');if(n)io.observe(n)}catch(_){a.classList.remove('ld');a.textContent='More stories'}busy=0},{rootMargin:'800px 0px'});const a=f.querySelector('a.more');if(a)io.observe(a)})()";
+// Article: progress bar + TOC for whichever story is on screen, then load the next older story underneath (max 5).
+const READ_JS = "(()=>{const b=document.querySelector('.prog i');let n=0,busy=0,cur=null;const arts=()=>[...document.querySelectorAll('.art')];const tick=()=>{const as=arts();let a=as[0];for(const x of as)if(x.getBoundingClientRect().top<innerHeight*0.4)a=x;const r=a.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/Math.max(1,r.height-innerHeight)));if(b)b.style.transform='scaleX('+p+')';if(a!==cur){cur=a;if(a.dataset.url&&location.href!==a.dataset.url)history.replaceState(null,'',a.dataset.url);if(a.dataset.title)document.title=a.dataset.title}const m=a.closest('main');const l=[...m.querySelectorAll('.rail a')];let c=null;for(const x of l){const t=document.getElementById(x.getAttribute('href').slice(1));if(t&&t.getBoundingClientRect().top<120)c=x}l.forEach(x=>x.classList.toggle('on',x===c))};addEventListener('scroll',tick,{passive:true});if(!('IntersectionObserver'in window)||!window.DOMParser)return;const io=new IntersectionObserver(async e=>{const s=e[0];if(!s.isIntersecting||busy)return;const last=arts().pop(),nx=last.dataset.next;const lk=document.querySelector('a.more.nx');if(!nx||n>=5){io.disconnect();return}busy=1;try{const r=await fetch(nx);if(!r.ok)throw 0;const d=new DOMParser().parseFromString(await r.text(),'text/html');const m=d.querySelector('main.ag');if(!m)throw 0;n++;const k='n'+n+'-';m.removeAttribute('id');m.querySelectorAll('[id]').forEach(x=>x.id=k+x.id);m.querySelectorAll('a[href^=\"#\"]').forEach(x=>x.setAttribute('href','#'+k+x.getAttribute('href').slice(1)));m.querySelectorAll('.nl,.band').forEach(x=>x.remove());const sep=document.createElement('div');sep.className='nxt-sep';sep.setAttribute('role','separator');sep.innerHTML='<span>Next story</span>';const at=lk||document.querySelectorAll('main.ag')[n-1];at.after(sep,m);if(lk){const nl=d.querySelector('a.more.nx');if(nl)m.after(nl);lk.remove()}io.unobserve(s);const z=document.querySelector('a.more.nx');if(z&&n<5)io.observe(z)}catch(_){io.disconnect()}busy=0},{rootMargin:'1200px 0px'});const z=document.querySelector('a.more.nx');if(z)io.observe(z);tick()})()";
+
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>${CSS}</style>${head}</head>
-<body class="site" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}">${body}</body></html>`;
+<body class="site" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
 }
 
 function header(s, base) {
@@ -136,7 +141,7 @@ function renderArticle(req, s, post, related, opts = {}) {
   const head = `<meta property="og:type" content="article"><meta property="og:title" content="${esc(post.title)}"><meta property="og:description" content="${esc(d.meta_description || post.dek)}">${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ""}
 <link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>`;
   const by = `<b>${esc(s.name)} Newsroom</b>${s.editor ? ` · Edited by ${esc(s.editor)}` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
-  const html = `${opts.banner || ""}<div class="prog" aria-hidden="true"><i></i></div>${header(s, base)}<main class="ag"><div></div><article class="art">
+  const html = `${opts.banner || ""}<div class="prog" aria-hidden="true"><i></i></div>${header(s, base)}<main class="ag" id="main"><div></div><article class="art" data-url="${esc(url)}" data-title="${esc(`${post.title} | ${s.name}`)}"${opts.next ? ` data-next="${esc(base)}/${esc(opts.next.slug)}"` : ""}>
 <nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › <span>${esc(s.section)}</span></nav>
 <span class="chip">${esc(s.section)}</span><h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
 <div class="by">${by}</div>${shareBar(url, post.title)}
@@ -153,20 +158,29 @@ ${faqHtml}
 ${nlForm(s, "end", "Get this in your inbox tomorrow", `The Daily Brief from ${s.name}. Free, unsubscribe any time.`)}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol></nav></aside></main>
-<script>(()=>{const b=document.querySelector('.prog i'),a=document.querySelector('.art'),l=[...document.querySelectorAll('.rail a')];addEventListener('scroll',()=>{const r=a.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/(r.height-innerHeight)));b.style.transform='scaleX('+p+')';let c=null;for(const x of l){const t=document.querySelector(x.getAttribute('href'));if(t&&t.getBoundingClientRect().top<120)c=x}l.forEach(x=>x.classList.toggle('on',x===c))},{passive:true})})()</script>
+${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
 <div class="band"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn inv" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></div>
 ${footer(s, base)}`;
   return shell({ s, title: `${post.title} | ${s.name}`, desc: d.meta_description || post.dek, canonical: url, body: html, head, noindex: opts.noindex ?? !indexable(s) });
 }
 
-async function renderIndex(req, env, s) {
+const PER = 12;
+const card = (req, s, base, r, lead) => `<a class="card-l${lead ? " lead" : ""}" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${r.image_id}" alt="" width="${lead ? 1024 : 400}" height="${lead ? 576 : 225}"${lead ? ' fetchpriority="high"' : ' loading="lazy"'}>` : "<span></span>"}<div><span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small"><time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></span></div></a>`;
+
+async function renderIndex(req, env, s, page = 1, partial = false) {
   const base = siteBase(req, s);
-  const rows = (await env.DB.prepare("SELECT id,slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 40").bind(s.id).all()).results;
-  const list = rows.map((r) => `<a class="card-l" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${r.image_id}" alt="" width="400" height="225" loading="lazy">` : "<span></span>"}<div><span class="chip">${esc(s.section)}</span><b>${esc(r.title)}</b><p>${esc(r.dek)}</p><span class="muted small">${esc(fmtET(r.published_at))}</span></div></a>`).join("")
-    || `<p class="muted">No stories published yet.</p>`;
-  const body = `${header(s, base)}<main class="idx"><span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>${list}${nlForm(s, "end", "The Daily Brief", `The day's ${s.beat} in five minutes. Free.`)}</main>${footer(s, base)}`;
-  return shell({ s, title: `${s.name} News: ${s.beat}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: `${base}/`, body, noindex: !indexable(s),
-    head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">` });
+  const rows = (await env.DB.prepare("SELECT id,slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT ? OFFSET ?").bind(s.id, PER + 1, (page - 1) * PER).all()).results;
+  const more = rows.length > PER;
+  const items = rows.slice(0, PER);
+  const pageUrl = (n) => n > 1 ? `${base}/?page=${n}` : `${base}/`;
+  const list = items.map((r, k) => card(req, s, base, r, page === 1 && k === 0)).join("");
+  const tail = more ? `<a class="more" rel="next" href="${esc(pageUrl(page + 1))}">More stories</a>` : (page > 1 || items.length ? `<p class="end muted">You're all caught up.</p>` : "");
+  if (partial) return list + tail;
+  const feed = (list || `<p class="muted">No stories published yet.</p>`) + tail;
+  const intro = page === 1 ? `<span class="chip">${esc(s.section)}</span><h1>${esc(s.name)} News</h1><p class="dek">The day's ${esc(s.beat)}, sourced and edited.</p>` : `<h1>${esc(s.name)} News <span class="muted">· page ${page}</span></h1>`;
+  const body = `${header(s, base)}<main class="idx" id="main">${intro}<div class="feed" aria-live="polite">${feed}</div>${nlForm(s, "end", "The Daily Brief", `The day's ${s.beat} in five minutes. Free.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
+  return shell({ s, title: `${s.name} News: ${s.beat}${page > 1 ? ` (page ${page})` : ""}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: pageUrl(page), body, noindex: !indexable(s),
+    head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">${page > 1 ? `<link rel="prev" href="${esc(pageUrl(page - 1))}">` : ""}${more ? `<link rel="next" href="${esc(pageUrl(page + 1))}">` : ""}` });
 }
 
 async function renderFeed(req, env, s) {
@@ -434,13 +448,18 @@ async function handle(req, env, ctx) {
     const robots = indexable(s) ? {} : { "x-robots-tag": "noindex" };
     if (indexable(s) && url.hostname.endsWith(".workers.dev")) return Response.redirect(`${siteBase(req, s)}/${rest}`, 301);
     if (mm[2] === undefined) return Response.redirect(`${url.origin}/news/${s.id}/`, 301);
-    if (rest === "") return html(await renderIndex(req, env, s), 200, robots);
+    if (rest === "") {
+      const page = Math.min(500, Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1));
+      if (url.searchParams.get("partial") === "1") return html(await renderIndex(req, env, s, page, true), 200, { "x-robots-tag": "noindex" });
+      return html(await renderIndex(req, env, s, page), 200, robots);
+    }
     if (rest === "feed.xml") return renderFeed(req, env, s);
     if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
     const post = await env.DB.prepare("SELECT * FROM posts WHERE site=? AND slug=? AND status='published'").bind(s.id, rest).first();
     if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
     const related = (await env.DB.prepare("SELECT slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 3").bind(s.id, post.id).all()).results;
-    return html(renderArticle(req, s, post, related), 200, robots);
+    const next = await env.DB.prepare("SELECT slug,title FROM posts WHERE site=? AND status='published' AND published_at<? ORDER BY published_at DESC LIMIT 1").bind(s.id, post.published_at).first();
+    return html(renderArticle(req, s, post, related, { next }), 200, robots);
   }
   if (p === "/") {
     const sites = await allSites(env);

@@ -91,3 +91,21 @@ figcaption{font-size:14px;color:var(--s-mut);margin-top:8px;line-height:1.45}
 .shop p{margin:0}.shop .ftc{font:400 12px/1.4 'Public Sans',sans-serif!important;color:var(--s-mut)}
 .rel img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
 @media(max-width:760px){.art p,.art li,.faq p{font-size:18px}.pq{font-size:22px}}
+/* best-practice pass: skip link, sticky glass header, lead story, hover, infinite feed, continuous reading, reduced motion */
+.skip{position:absolute;left:12px;top:-60px;z-index:60;background:var(--ac);color:#fff;padding:10px 14px;border-radius:6px;font-weight:600;text-decoration:none}.skip:focus{top:10px}
+.sh{background:color-mix(in srgb,var(--s-bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.4) blur(10px);backdrop-filter:saturate(1.4) blur(10px)}
+h1,h2,h3,.card-l b,.rel b{text-wrap:balance}p,li{text-wrap:pretty}
+.card-l{content-visibility:auto;contain-intrinsic-size:auto 160px;border-radius:8px;transition:background .15s}
+.card-l:hover b,.rel:hover b{color:var(--ac)}.card-l img{transition:transform .3s ease}.card-l:hover img{transform:scale(1.02)}.card-l{overflow:hidden}
+.card-l.lead{grid-template-columns:1fr;gap:14px;padding:6px 0 26px;border-top:0;content-visibility:visible}
+.card-l.lead img{border-radius:10px}.card-l.lead b{font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.01em}.card-l.lead p{font-size:17px;max-width:62ch}
+.feed time{font-variant-numeric:tabular-nums}
+a.more{display:block;margin:22px auto 6px;max-width:260px;text-align:center;padding:11px 18px;border:1px solid var(--s-line);border-radius:999px;color:var(--s-ink);font-weight:600;font-size:14px;text-decoration:none}
+a.more:hover{border-color:var(--ac);color:var(--ac)}
+a.more.ld{color:var(--s-mut);pointer-events:none}a.more.ld::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+a.more.nx{max-width:640px;border-radius:10px;margin:28px auto;padding:14px 18px}
+.end{text-align:center;padding:24px 0 6px;font-size:14px}
+.nxt-sep{display:flex;align-items:center;gap:14px;max-width:1180px;margin:36px auto 8px;padding:0 20px;color:var(--s-mut);font:600 12px 'Public Sans',sans-serif;letter-spacing:.08em;text-transform:uppercase}
+.nxt-sep::before,.nxt-sep::after{content:"";flex:1;height:1px;background:var(--s-line)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important;scroll-behavior:auto!important}.card-l:hover img{transform:none}}

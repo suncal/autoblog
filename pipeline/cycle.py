@@ -272,6 +272,9 @@ Rules:
 - Write in your own words. Do not copy sentences from the sources.
 - Neutral third person. No "I", "we", "our". No hype, no clichés, no predictions presented as fact, no investment advice.
 - Short paragraphs (2-4 sentences), plain words, average sentence under 22 words.
+- Write like a seasoned human reporter, not a template. Vary how paragraphs open: never start two paragraphs in a row with the same word or subject, and never reuse a paragraph opener anywhere in the article. Rotate openers: a time phrase ("On Tuesday,"), a figure, an attribution ("According to Reuters,"), a consequence, a contrast ("Still,", "Even so,"), a different actor, or a pronoun.
+- After the first mention, refer to companies, people and agencies with pronouns or short forms ("the company", "the search giant", "the Fed", "policymakers"). Do not start consecutive sentences with the same word.
+- Mix short punchy sentences with longer ones so the rhythm reads naturally.
 - Length is strict: exactly 5 sections, each with exactly 3 paragraphs, each paragraph 3-4 sentences (about 750 words total). Drafts under 600 words are rejected.
 - Section headings are specific, informative, sentence case.
 - Explain why it matters for {audience}.
@@ -377,6 +380,65 @@ def fit_meta(t):
     return t if t.endswith(".") else t + "."
 
 
+ARTICLES = {"the", "a", "an", "this", "that", "its", "their"}
+
+
+def opener(p):
+    """First content word of a paragraph or sentence, so 'The Federal Reserve' and 'Federal Reserve' match."""
+    w = [x.replace("’", "'").removesuffix("'s") for x in re.findall(r"[A-Za-z][A-Za-z'’-]*", clean(p))[:3]]
+    w = [x.lower() for x in w if x.lower() not in ARTICLES]
+    return w[0] if w else ""
+
+
+def opener_problems(d):
+    """Paragraph indexes (section, para) whose opening repeats, and a human-readable list."""
+    flagged, seen, prev, notes = [], {}, None, []
+    for i, sec in enumerate(d.get("sections") or []):
+        for j, p in enumerate(sec.get("paras") or []):
+            k = opener(p)
+            sents = [x for x in re.split(r"(?<=[.!?])\s+", clean(p)) if x.strip()]
+            same_sent = any(opener(a) and opener(a) == opener(b) for a, b in zip(sents, sents[1:]))
+            if k and (k == prev or seen.get(k, 0) >= 1) or same_sent:
+                flagged.append((i, j))
+                notes.append(f'"{k}"' + (" (back-to-back sentences)" if same_sent and not (k == prev or seen.get(k, 0)) else ""))
+            if k:
+                seen[k] = seen.get(k, 0) + 1
+            prev = k
+    return flagged, notes
+
+
+def vary_openers(s, d):
+    """Rewrite only the paragraphs whose opening repeats an earlier one; keep facts and citations identical."""
+    flagged, _ = opener_problems(d)
+    if not flagged:
+        return d
+    secs = d["sections"]
+    used = sorted({opener(p) for sec in secs for p in sec.get("paras") or []} - {""})
+    items = [{"id": n, "previous": clean(secs[i]["paras"][j - 1]) if j else "", "paragraph": secs[i]["paras"][j]} for n, (i, j) in enumerate(flagged)]
+    msg = ("You are a copy editor making a news article read like a human reporter wrote it. Each paragraph below opens the same way as another paragraph "
+           f"(openers already used: {', '.join(used)}). Rewrite each one so its FIRST WORD is different from all of those and from the previous paragraph, and so no two "
+           "sentences in a row start with the same word. Use openers like a time phrase, a figure, an attribution, a contrast (Still, Even so, Meanwhile), a consequence, "
+           "or a pronoun / short form (the company, the Fed, policymakers). Keep every fact, number, name and [n] citation exactly; do not add facts. Keep the same length.\n\n"
+           + json.dumps(items, ensure_ascii=False) + '\n\nReturn ONLY JSON: {"paras": [{"id": 0, "text": "..."}, ...]}')
+    try:
+        r = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 2400, "temperature": 0.6}, timeout=150)
+        out = {int(x["id"]): str(x["text"]) for x in extract_json(r["text"]).get("paras") or [] if "id" in x and "text" in x}
+    except Exception as e:
+        print(f"  opener rewrite failed: {type(e).__name__}")
+        return d
+    fixed = 0
+    for n, (i, j) in enumerate(flagged):
+        old, new = secs[i]["paras"][j], out.get(n, "")
+        same_cites = set(re.findall(r"\[\d+\]", old)) <= set(re.findall(r"\[\d+\]", new))
+        same_nums = numbers(new) <= numbers(old)
+        prev = opener(secs[i]["paras"][j - 1]) if j else (opener(secs[i - 1]["paras"][-1]) if i else "")
+        if new and same_cites and same_nums and 0.7 <= len(new) / max(1, len(old)) <= 1.4 and opener(new) not in {prev, opener(old)}:
+            secs[i]["paras"][j] = new
+            fixed += 1
+    print(f"  varied {fixed}/{len(flagged)} repeated paragraph openings")
+    return d
+
+
 def polish(s, d):
     """Mechanical fixes the model keeps missing, so QC judges the writing, not the formatting."""
     m = fit_meta(d.get("meta_description"))
@@ -393,7 +455,7 @@ def polish(s, d):
                 d["title"] = t
         except Exception as e:
             print(f"  headline fix failed: {e}")
-    return d
+    return vary_openers(s, d)
 
 
 def draft(s, sources, feedback=None):
@@ -503,6 +565,9 @@ def qc(s, d, sources):
         k = " ".join(re.findall(r"[a-z']+", sent.lower())[:3])
         if k: opens[k] = opens.get(k, 0) + 1
     rep_open = [k for k, c in opens.items() if c >= 3]
+    para_rep = opener_problems(d)[1]
+    if len(para_rep) >= 2:
+        prob.append(f"paragraphs keep opening with the same word: {', '.join(para_rep[:6])}")
     prob += ([f"repeated phrases: {'; '.join(rep[:5])}"] if rep else []) + ([f"sentences keep starting with: {'; '.join(rep_open[:5])}"] if rep_open else [])
     add("6 Editorial style", not prob, "; ".join(prob) or "neutral, cited, no hype")
     md, title = d.get("meta_description") or "", d.get("title") or ""
