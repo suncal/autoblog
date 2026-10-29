@@ -277,7 +277,7 @@ def rank_by_demand(cl, geo="US", n=8):
 def keyword_lead(d, dem):
     """Make the headline and meta description carry the phrase people search, without changing the facts.
     Tries the model up to 3 times; if it still misses, switches to a related real search phrase the headline
-    already contains, and as a last resort leads the headline with the keyword."""
+    already contains; otherwise the headline stays as written and gate 10 flags it."""
     kw = (dem or {}).get("keyword", "")
     if not kw:
         return d
@@ -314,9 +314,8 @@ def keyword_lead(d, dem):
         if alt:
             kw = dem["keyword"] = max(alt, key=lambda x: len(toks(x)))
             print(f'  keyword switched to related search "{kw}" already in the headline')
-        elif len(toks(kw)) <= 3 and not (toks(kw) & toks(d["title"])) and len(kw) + 2 + len(d["title"]) <= 110:
-            # only when no keyword word is already there: "Bithumb customers: bithumb hack…" reads as spam
-            d["title"] = recase(kw[:1].upper() + kw[1:] + ": " + d["title"][:1].lower() + d["title"][1:])
+        # never bolt the keyword on as a "keyword: headline" label; it read as spam
+        # ("Blackrock bitcoin: datavault AI…") and page-one headlines never do it. Gate 10 flags the miss instead.
     d["focus_keyword"] = kw
     print(f'  keyword "{kw}": title {"yes" if has(d["title"][:70]) else "no"}, meta {"yes" if has(d.get("meta_description", "")) else "no"}')
     return d
