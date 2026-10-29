@@ -51,3 +51,7 @@ ALTER TABLE subscribers ADD COLUMN status TEXT DEFAULT 'active';
 ALTER TABLE sites ADD COLUMN from_email TEXT DEFAULT '';
 ALTER TABLE sites ADD COLUMN postal_address TEXT DEFAULT '';
 ALTER TABLE campaigns ADD COLUMN last_error TEXT DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS social_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT, post_id INTEGER, platform TEXT, status TEXT, text TEXT, url TEXT, image TEXT DEFAULT '', created_at TEXT, tried_at TEXT, posted_at TEXT, error TEXT DEFAULT '', attempts INTEGER DEFAULT 0, external_id TEXT DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS social_queue_post_pf ON social_queue(post_id, platform);
+CREATE INDEX IF NOT EXISTS social_queue_status ON social_queue(status, platform);

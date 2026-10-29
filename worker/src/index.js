@@ -2,6 +2,7 @@
 // Heavy work (feeds, clustering, QC) runs in pipeline/cycle.py on GitHub Actions.
 import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
+import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -722,10 +723,12 @@ const logDist = (env, postId, channel, status, detail = "") =>
   env.DB.prepare("INSERT INTO distribution (post_id, at, channel, status, detail) VALUES (?,?,?,?,?)").bind(postId, now(), channel, status, String(detail).slice(0, 300)).run();
 
 async function distribute(req, env, id) {
-  const post = await env.DB.prepare("SELECT id,site,slug FROM posts WHERE id=? AND status='published'").bind(id).first();
+  const post = await env.DB.prepare("SELECT id,site,slug,title,dek,data,image_id FROM posts WHERE id=? AND status='published'").bind(id).first();
   if (!post) return;
   const s = await getSite(env, post.site);
   if (!indexable(s)) return logDist(env, id, "all", "waiting", "No domain set (base_url empty), so nothing was pinged.");
+  // Social: queues rows only for platforms that are switched on with credentials; the cron posts them.
+  try { await enqueueSocial(env, s, post); } catch {}
   const base = siteBase(req, s), url = `${base}/${post.slug}`, host = new URL(base).host;
   const key = await indexNowKey(env);
   const jobs = [
@@ -781,6 +784,7 @@ const ico = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const IC = {
   rank: ico('<path d="M4 20V13M10 20V8M16 20V4M2 20h20"/>'),
   pulse: ico('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
+  share: ico('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>'),
   home: ico('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
   queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
   mail: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
@@ -807,6 +811,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const pend = (await q1(env, "SELECT COUNT(*) n FROM posts WHERE status='pending_review'"))?.n || 0;
   const held = (await q1(env, "SELECT COUNT(*) n FROM campaigns WHERE status='held'"))?.n || 0;
   const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries"))?.n || 0;
+  const sfail = (await q1(env, "SELECT COUNT(*) n FROM social_queue WHERE status IN ('failed','held')").catch(() => null))?.n || 0;
   const live = (await q1(env, "SELECT COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
   const nav = [
     ["/admin", "home", "Overview", ""],
@@ -816,6 +821,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
     ["/admin/subscribers", "users", "Subscribers", ""],
     ["/admin/inquiries", "inbox", "Inquiries", inq ? `<span class="ct">${inq}</span>` : ""],
+    ["/admin/social", "share", "Social", sfail ? `<span class="ct">${sfail}</span>` : ""],
     ["/admin/sites", "gear", "Site settings", ""],
   ].map(([h, i, l, c]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ""}>${IC[i]}<span>${l}</span>${c}</a>`).join("");
   const siteNav = sites.map((s) => `<a href="/admin/s/${esc(s.id)}"${active === `/admin/s/${s.id}` ? ' aria-current="page"' : ""}><i class="dot" style="background:${esc(s.accent)}"></i><span>${esc(s.name)}</span>${s.enabled ? "" : '<span class="ct">off</span>'}</a>`).join("");
@@ -1515,6 +1521,43 @@ async function adminEmails(req, env) {
     `${note}<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Emails appear as people subscribe and stories are approved.</p>'}</section>`);
 }
 
+const SOCIAL_LABEL = { x: "X", linkedin: "LinkedIn Page", facebook: "Facebook Page", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", telegram: "Telegram channel", pinterest: "Pinterest", stocktwits: "StockTwits" };
+const SOCIAL_STATUS = [["queued", "Queued"], ["held", "Held"], ["failed", "Failed"], ["posted", "Posted"], ["skipped", "Skipped"]];
+async function adminSocial(req, env, msg = "", bad = false) {
+  const status = new URL(req.url).searchParams.get("status") || "queued";
+  const sites = await allSites(env);
+  const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const counts = Object.fromEntries((await qa(env, "SELECT status, COUNT(*) n FROM social_queue GROUP BY status")).map((r) => [r.status, r.n]));
+  const rows = await qa(env, "SELECT q.*, p.title FROM social_queue q LEFT JOIN posts p ON p.id=q.post_id WHERE q.status=? ORDER BY q.id DESC LIMIT 150", status);
+  const chips = SOCIAL_STATUS.map(([t, l]) => `<a class="chip" href="/admin/social?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
+  const cards = sites.map((s) => {
+    const cfg = socialConfig(s);
+    const pfs = Object.keys(cfg.platforms).map((pf) => {
+      const pc = cfg.platforms[pf], has = !!creds(env, cfg, pf), live = isLive(env, cfg, pf);
+      const tag = live ? '<span class="tag ok">Live</span>' : !has ? `<span class="tag">Needs secret <code>${esc(pc.secret)}</code></span>` : pc.on ? '<span class="tag warn">On · site paused</span>' : '<span class="tag">Off</span>';
+      const btn = pc.on ? `<button class="b sec sm">Turn off</button>` : `<button class="b sec sm"${has ? "" : ' disabled title="Add the secret first (see SOCIAL_SETUP.md)"'}>Turn on</button>`;
+      return `<li class="row"><div><div class="meta"><b>${esc(SOCIAL_LABEL[pf] || pf)}</b> · ${tag}</div></div><div class="acts"><form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${pf}/${pc.on ? "off" : "on"}">${btn}</form></div></li>`;
+    }).join("");
+    const kill = `<form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${cfg.enabled ? "off" : "on"}"><button class="b ${cfg.enabled ? "sec" : "pri"} sm">${cfg.enabled ? "Pause all posting" : "Allow posting"}</button></form>`;
+    return `<section class="card"><div class="card-h"><h2><i class="dot" style="background:${esc(s.accent)}"></i> ${esc(s.name)} ${cfg.enabled ? '<span class="tag ok">Posting allowed</span>' : '<span class="tag bad">Paused</span>'}</h2>${kill}</div><ul class="rows">${pfs}</ul></section>`;
+  }).join("");
+  const list = rows.map((r) => { const s = byId[r.site] || { name: r.site, accent: "#888" }; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · ${esc(SOCIAL_LABEL[r.platform] || r.platform)} · ${esc(ago(r.posted_at || r.tried_at || r.created_at))}${r.attempts ? ` · ${r.attempts}/${MAX_ATTEMPTS} tries` : ""}</div>
+<a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b sec sm">Skip</button></form>` : ""}</div></li>`; }).join("");
+  const retryAll = status === "failed" && counts.failed ? `<form class="il" method="post" action="/admin/social/retry-failed"><button class="b sec sm">Retry all failed</button></form>` : "";
+  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<p class="note info"><b>Everything starts off.</b> A platform posts only when its site allows posting, the platform is turned on, and its Worker secret exists. Published stories queue one post per live platform; the 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p>`;
+  return adminShell(env, "/admin/social", "Social", "Automatic posts to X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Telegram, Pinterest and StockTwits.",
+    `${note}<nav class="chips">${chips}</nav><section class="card">${retryAll ? `<div class="card-h"><span></span>${retryAll}</div>` : ""}${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section><div class="sgrid">${cards}</div>`);
+}
+async function setSocial(env, siteId, fn) {
+  const s = await getSite(env, siteId);
+  if (!s) return null;
+  const cfg = socialConfig(s);
+  const err = fn(cfg);
+  if (err) return err;
+  await env.DB.prepare("UPDATE sites SET social=? WHERE id=?").bind(JSON.stringify(cfg), siteId).run();
+  return "";
+}
+
 async function adminEmail(req, env, id, msg = "") {
   const c = await q1(env, "SELECT * FROM campaigns WHERE id=?", id);
   if (!c) return null;
@@ -1701,6 +1744,30 @@ async function handle(req, env, ctx) {
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
     if (p === "/admin/inquiries") return html(await adminInquiries(env));
     if (p === "/admin/emails") return html(await adminEmails(req, env));
+    if (p === "/admin/social") return html(await adminSocial(req, env));
+    if (m === "POST" && p === "/admin/social/retry-failed") {
+      await env.DB.prepare("UPDATE social_queue SET status='queued', attempts=0, error='', created_at=? WHERE status='failed'").bind(now()).run();
+      return go("/admin/social?status=queued");
+    }
+    let sm = p.match(/^\/admin\/social\/(retry|skip)\/(\d+)$/);
+    if (sm && m === "POST") {
+      if (sm[1] === "retry") await env.DB.prepare("UPDATE social_queue SET status='queued', attempts=0, error='', created_at=? WHERE id=? AND status IN ('failed','held','skipped')").bind(now(), Number(sm[2])).run();
+      else await env.DB.prepare("UPDATE social_queue SET status='skipped', error='Skipped by admin' WHERE id=? AND status IN ('queued','failed','held')").bind(Number(sm[2])).run();
+      return go(req.headers.get("referer")?.includes("/admin/social") ? new URL(req.headers.get("referer")).pathname + new URL(req.headers.get("referer")).search : "/admin/social");
+    }
+    sm = p.match(/^\/admin\/social\/site\/([a-z0-9]+)(?:\/([a-z]+))?\/(on|off)$/);
+    if (sm && m === "POST") {
+      const [, id, pf, to] = sm;
+      const err = await setSocial(env, id, (cfg) => {
+        if (!pf) { cfg.enabled = to === "on"; return ""; }
+        if (!cfg.platforms[pf] || !PLATFORMS[pf]) return `${pf} is not a platform for ${id}.`;
+        if (to === "on" && !creds(env, cfg, pf)) return `Add the Worker secret ${cfg.platforms[pf].secret} before turning ${pf} on.`;
+        cfg.platforms[pf].on = to === "on";
+        return "";
+      });
+      if (err === null) return nf();
+      return err ? html(await adminSocial(req, env, err, true), 400) : go("/admin/social");
+    }
     let em = p.match(/^\/admin\/s\/([a-z0-9]+)$/);
     if (em) { const h = await adminSite(req, env, em[1]); return h ? html(h) : nf(); }
     em = p.match(/^\/admin\/emails\/(\d+)$/);
@@ -1840,5 +1907,6 @@ export default {
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
     ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(processSocial(env).catch(() => {}));
   },
 };
