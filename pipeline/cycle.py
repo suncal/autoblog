@@ -1225,14 +1225,60 @@ def gnews_ranks(n=30):
     return f"Google News ranks: {saved} checked, {bad} failed"
 
 
+def reimage(site=None):
+    """Give every held draft a better image: a licensed photo when a person is named, otherwise up to 10 tries for a clean
+    5/5 scene. A new image replaces the old one only when it passes outright and fits the story better; the Worker then
+    re-scores the draft and publishes it if every gate now clears."""
+    for p in api("/api/pending"):
+        if site and p["site"] != site:
+            continue
+        d, gates = p["data"], p["qc"].get("gates", [])
+        g7 = next((g for g in gates if g.get("name", "").startswith("7")), {})
+        if "Licensed photo" in g7.get("detail", ""):
+            continue
+        m = re.search(r"relevance (\d)/5", g7.get("detail", ""))
+        old = int(m.group(1)) if m and g7.get("pass") and not g7.get("warn") else 0
+        if old >= 5:
+            continue
+        print(f"[{p['site']}] #{p['id']} {p['title'][:80]} (image now {old or 'weak'}/5)")
+        gate, extra = None, {}
+        pp = person_photo(d)
+        if pp:
+            raw, credit = pp
+            try:
+                cropped = crop_wide(raw, focus=face_focus(raw))
+                iid = api("/api/images", raw=cropped, ctype="image/png" if cropped[:4] == b"\x89PNG" else "image/jpeg")["id"]
+                extra = {"image_credit": credit, "image_alt": credit["person"]}
+                gate = {"name": "7 Image", "pass": True, "detail": f"Licensed photo of {credit['person']} from Wikimedia Commons ({credit['license']}, {credit['author']}), {len(raw) // 1024} KB"}
+            except Exception as e:
+                print(f"  person photo upload failed ({type(e).__name__})")
+        if not gate:
+            try:
+                iid, size, n, why, v, status = make_image({"id": p["site"]}, d, tries=10, want_rel=5)
+            except Exception as e:
+                print(f"  image failed: {e}")
+                continue
+            rel = int(v.get("relevance") or 0)
+            if status != "pass" or rel <= old:
+                print(f"  kept the old image (best new try: {status}, relevance {rel}/5)")
+                continue
+            extra = {"image_prompt": d["image_prompt"], "image_check": d["image_check"]}
+            gate = {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); vision check: {v.get('describe', 'no description')} relevance {rel}/5, {n} tr{'y' if n == 1 else 'ies'}"}
+        r = api(f"/api/drafts/{p['id']}/image", {"image_id": iid, "gate": gate, "data": extra})
+        print(f"  new image #{iid}: {gate['detail'][:120]} -> score {r['score']}, {r['status']}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site")
     ap.add_argument("--force", action="store_true", help="ignore the through-the-day pacing")
     ap.add_argument("--dry", action="store_true", help="pick stories but don't write")
+    ap.add_argument("--reimage", action="store_true", help="only re-shoot images for drafts waiting for review")
     args = ap.parse_args()
     if not SECRET:
         sys.exit("AUTOBLOG_SECRET missing")
+    if args.reimage:
+        return reimage(args.site)
     sites = [s for s in api("/api/sites") if (s["id"] == args.site if args.site else int(s["enabled"]))]
     real = sys.stdout
 

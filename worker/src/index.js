@@ -1238,6 +1238,29 @@ async function handle(req, env, ctx) {
       if (status === "published") { ctx.waitUntil(distribute(req, env, id)); ctx.waitUntil(queueBrief(env, id).catch(() => {})); }
       return json({ id, slug, status });
     }
+    if (p === "/api/pending") {
+      const { results } = await env.DB.prepare("SELECT id,site,title,dek,data,qc,image_id FROM posts WHERE status='pending_review' ORDER BY id").all();
+      return json((results || []).map((r) => ({ ...r, data: parse(r.data, {}), qc: parse(r.qc, {}) })));
+    }
+    // A held draft gets a new image: swap gate 7, re-score, and publish it if it now clears every gate.
+    const reimg = /^\/api\/drafts\/(\d+)\/image$/.exec(p);
+    if (reimg && m === "POST") {
+      const b = await req.json(), id = +reimg[1];
+      const row = await env.DB.prepare("SELECT data,qc FROM posts WHERE id=? AND status='pending_review'").bind(id).first();
+      if (!row) return json({ error: "not a pending draft" }, 404);
+      const qc = parse(row.qc, {}), gates = Array.isArray(qc.gates) ? qc.gates : [];
+      const i = gates.findIndex((g) => /^7 image/i.test(g.name || ""));
+      if (i < 0 || !b.gate || !b.image_id) return json({ error: "need image_id and gate" }, 400);
+      gates[i] = b.gate;
+      const data = { ...parse(row.data, {}), ...(b.data || {}) };
+      const auto = autoOk(gates);
+      qc.score = qcScore(gates);
+      if (auto) markAuto(gates);
+      await env.DB.prepare(`UPDATE posts SET image_id=?, data=?, qc=?, updated_at=?${auto ? ", status='published', published_at=?" : ""} WHERE id=? AND status='pending_review'`)
+        .bind(...[b.image_id, JSON.stringify(data), JSON.stringify(qc), now(), ...(auto ? [now()] : []), id]).run();
+      if (auto) { ctx.waitUntil(distribute(req, env, id)); ctx.waitUntil(queueBrief(env, id).catch(() => {})); }
+      return json({ id, score: qc.score, status: auto ? "published" : "pending_review" });
+    }
     if (p === "/api/runs" && m === "POST") {
       const b = await req.json();
       await env.DB.prepare("INSERT INTO runs (at, site, summary) VALUES (?,?,?)").bind(now(), b.site || "-", String(b.summary || "").slice(0, 500)).run();
