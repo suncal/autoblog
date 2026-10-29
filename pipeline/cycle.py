@@ -6,7 +6,7 @@ a clean pass auto-publishes, a pass with warnings lands as pending_review, a fai
 
   AUTOBLOG_URL=... AUTOBLOG_SECRET=... python3 pipeline/cycle.py [--site bp] [--force] [--dry]
 """
-import argparse, base64, concurrent.futures, datetime as dt, email.utils, html, html.parser, io, json, math, os, re, sys, threading
+import argparse, base64, concurrent.futures, datetime as dt, email.utils, html, html.parser, io, json, math, os, re, sys, threading, time
 import urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
@@ -868,7 +868,8 @@ PEOPLE = r"\b(person|people|man|men|woman|women|child|children|kid|crowd|worker|
 STYLE = ("Award-winning editorial magazine-cover photograph, wide 16:9 frame, one bold hero subject large and centred, filling the middle of the frame, "
          "tack-sharp focus on the subject with soft background bokeh, dramatic cinematic lighting (golden hour, rim light or moody spotlight), "
          "rich vivid saturated colour with strong contrast, clean uncluttered composition, shot on a full-frame camera, 50mm, realistic textures. "
-         "Empty, deserted, no pedestrians: no humans, no faces, no hands. No text, no letters, no numbers, no logos, no screens showing writing, no watermark.")
+         "Empty, deserted, no pedestrians: no humans, no faces, no hands. No text, no letters, no numbers, no logos, no screens showing writing, no watermark, "
+         "no coins, tokens, banknotes, cards or currency symbols.")
 IMG_CHECK = ('Inspect this image for a news article headlined "{t}". Answer ONLY JSON: {{"people": true/false (any human, face, hand or body part), '
              '"cartoon": true/false (illustration, cartoon, 3D render, painting or plastic AI look instead of a real photograph), '
              '"text": true/false (any readable letters, words, numbers or logos), "distorted": true/false (warped, melted or impossible objects), '
@@ -884,14 +885,17 @@ def scene(d, avoid=""):
            "Make it a striking, scroll-stopping image a magazine would put on its cover: ONE bold, instantly readable hero subject "
            "(a symbolic object, product, machine, building or landmark) shown large in the centre of the frame, with a surprising "
            "angle or visual metaphor, dramatic light and vivid colour. Never a dull, dim or generic office, desk or diner scene. NO people of any kind, and avoid anything that carries writing: no signs, billboards, screens, "
-           "documents, newspapers, charts or packaging. "
+           "documents, newspapers, charts or packaging. Never coins, tokens, banknotes, medals, badges, cards, price tags or currency symbols: "
+           "image generators always engrave letters and numbers on them. For money, crypto or markets show a text-free subject instead "
+           "(a landmark building, trading-floor architecture, a vault door, server racks glowing in the dark, a power grid, a harbour of "
+           "container ships, gold bars stacked plain and unmarked, a storm over a city skyline). "
            "Be concrete about the subject, its colours, the light and the camera angle. Return only the description.")
     try:
         t = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 120, "temperature": 0.7}, timeout=60)["text"]
     except Exception:
         t = ""
     t = re.sub(PEOPLE, "", t.strip().strip('"'), flags=re.I)
-    return re.sub(r"\s{2,}", " ", t) or "A towering stack of gleaming gold coins in the centre of the frame, lit by a dramatic golden spotlight against a deep blue background"
+    return re.sub(r"\s{2,}", " ", t) or "A city skyline of glass towers under a dramatic storm sky at dusk, one tower lit gold in the centre of the frame"
 
 
 def check_image(d, b64):
@@ -1029,6 +1033,7 @@ def make_image(s, d, tries=6, want_rel=4):
         except Exception as e:
             print(f"  image try {n}: generation error {getattr(e, 'code', type(e).__name__)}")
             avoid = "Choose a simpler, different subject."
+            time.sleep(5 * n)  # the image model 500s under load; give it a moment before the next try
             continue
         hard, soft, v = check_image(d, r["image"])
         why = hard + soft
@@ -1039,12 +1044,18 @@ def make_image(s, d, tries=6, want_rel=4):
             best = (rank, r["image"], why, v, prompt, "fail" if hard else "warn" if soft else "pass")
         if not why and rel >= want_rel:
             break
-        if hard or rel < want_rel:
-            avoid = (f"A previous image showed: {v.get('describe', 'an unrelated scene')}. It scored {rel}/5 for fitting this story"
-                     + (f" and was rejected for: {', '.join(why)}" if why else "") + ". Choose a different subject that a reader would connect "
-                     "to THIS story at a glance (the specific company, institution, place, product or event in the headline), not a generic symbol of the industry.")
-        else:
-            avoid = f"A previous attempt was rejected for: {', '.join(why)}. Keep the same idea but fix that."
+        fixes = []
+        if rel < want_rel:
+            fixes.append(f"it scored {rel}/5 for fitting this story, so choose a different subject that a reader would connect to THIS story at a glance "
+                         "(the specific company, institution, place, product or event in the headline), not a generic symbol of the industry")
+        if "text" in why:
+            fixes.append("it had readable lettering or numbers on it, so choose a subject that carries no writing at all by nature (architecture, landscape, machinery, weather, light)")
+        if "cartoon" in why:
+            fixes.append("it looked like a 3D render, so choose a real place or object a photographer could shoot on location")
+        rest = [w for w in why if w != "text" and w != "cartoon" and not w.startswith("off-topic")]
+        if rest:
+            fixes.append(f"it was rejected for: {', '.join(rest)}")
+        avoid = f"A previous image showed: {v.get('describe', 'an unrelated scene')}. Fix this: " + "; ".join(fixes) + "." if fixes else ""
     if not best:
         raise RuntimeError(f"image generation failed {tries} times")
     _, b64, why, v, prompt, status = best
