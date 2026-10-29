@@ -139,6 +139,13 @@ const shareBar = (url, title) => {
 };
 
 const cap = (t) => { t = String(t || "").trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+function imgCredit(s, d) {
+  const c = d.image_credit;
+  if (!c) return `Image: ${esc(s.name)} / AI-generated illustration`;
+  const lic = c.license_url ? `<a href="${esc(c.license_url)}" rel="license nofollow noopener" target="_blank">${esc(c.license)}</a>` : esc(c.license);
+  return `Photo: ${esc(c.author)}${c.source_url ? ` via <a href="${esc(c.source_url)}" rel="nofollow noopener" target="_blank">Wikimedia Commons</a>` : ""}, ${lic}`;
+}
+
 function cite(text, nSources) {
   return esc(text).replace(/\[(\d{1,2})\]/g, (m, n) => (Number(n) >= 1 && Number(n) <= nSources ? `<sup><a href="#src-${n}">${n}</a></sup>` : ""));
 }
@@ -191,7 +198,7 @@ function renderArticle(req, s, post, related, opts = {}) {
 <nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › <span>${esc(s.section)}</span></nav>
 <span class="chip">${esc(s.section)}</span><h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
 <div class="by">${by}</div>${shareBar(url, post.title)}
-${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">Image: ${esc(s.name)} / AI-generated illustration</span></figcaption></figure>` : ""}
+${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">${imgCredit(s, d)}</span></figcaption></figure>` : ""}
 <div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}

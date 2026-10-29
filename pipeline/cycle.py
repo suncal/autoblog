@@ -816,6 +816,62 @@ def check_image(d, b64):
     return hard, soft, v
 
 
+FREE_LICENSE = re.compile(r"^(cc0|cc by(-sa)?( \d\.\d)?|public domain|pd\b)", re.I)
+
+
+def wiki_json(url):
+    return json.loads(http(url, timeout=20))
+
+
+def named_person(d):
+    """The one real, named person a story is mainly about, or "" when it isn't about a person."""
+    msg = ("Who is the single real, named person this news story is mainly about? Reply with only their full name "
+           f"as it appears on Wikipedia, or NONE if the story is about a company, market or policy rather than a person.\n\n"
+           f"Title: {d.get('title', '')}\nSummary: {d.get('dek', '')}")
+    try:
+        t = api("/api/ai/chat", {"messages": [{"role": "user", "content": msg}], "max_tokens": 20, "temperature": 0}, timeout=60)["text"]
+    except Exception:
+        return ""
+    t = t.strip().strip('."\'').split("\n")[0].strip()
+    text = (d.get("title", "") + " " + body_text(d)).lower()
+    surname = t.split()[-1].lower() if t else ""
+    return t if t.upper() != "NONE" and 1 < len(t.split()) <= 4 and surname in text else ""
+
+
+def person_photo(d):
+    """A freely licensed Wikimedia Commons portrait of the story's main person, with its credit, or None.
+    Only Commons files under CC0, CC BY, CC BY-SA or public domain qualify; fair-use and non-free files never do."""
+    name = named_person(d)
+    if not name:
+        return None
+    try:
+        sm = wiki_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(name.replace(" ", "_")))
+        src = (sm.get("originalimage") or {}).get("source", "")
+        if sm.get("type") != "standard" or "/wikipedia/commons/" not in src:
+            print(f"  person photo: {name}: no free Commons portrait")
+            return None
+        fname = urllib.parse.unquote(src.split("?")[0].rsplit("/", 1)[-1])
+        q = urllib.parse.urlencode({"action": "query", "format": "json", "prop": "imageinfo", "titles": "File:" + fname,
+                                    "iiprop": "url|extmetadata", "iiurlwidth": 1280})
+        ii = next(iter(wiki_json("https://en.wikipedia.org/w/api.php?" + q)["query"]["pages"].values()))["imageinfo"][0]
+        md = {k: strip_tags(str((v or {}).get("value", ""))) for k, v in (ii.get("extmetadata") or {}).items()}
+        lic = md.get("LicenseShortName", "")
+        if not FREE_LICENSE.match(lic) or md.get("NonFree", "").lower() == "true":
+            print(f"  person photo: {name}: license '{lic}' not free")
+            return None
+        raw = http(ii.get("thumburl") or ii["url"], timeout=30)
+        if not 1000 < len(raw) < 1_900_000:
+            print(f"  person photo: {name}: file size {len(raw) // 1024} KB out of range")
+            return None
+    except Exception as e:
+        print(f"  person photo: {name}: lookup failed ({type(e).__name__}: {str(e)[:80]})")
+        return None
+    credit = {"person": name, "author": (md.get("Artist") or "Unknown")[:120], "license": lic, "license_url": md.get("LicenseUrl", ""),
+              "source_url": ii.get("descriptionurl", "")}
+    print(f"  person photo: {name}: {lic} by {credit['author']}")
+    return raw, credit
+
+
 def make_image(s, d, tries=3):
     """Generate, inspect with a vision model, and retry with a new scene until a clean photo passes.
     Returns (id, bytes, tries, problems, verdict, status) where status is pass, warn (best usable try) or fail."""
@@ -909,19 +965,31 @@ def run_site(s, args):
         ok = all(x["pass"] for x in gates)
         image_id = None
         if ok:
-            try:
-                image_id, size, n, why, v, status = make_image(s, d)
-                seen = f"vision check: {v.get('describe', 'no description')} relevance {v.get('relevance', '?')}/5, {n} tr{'y' if n == 1 else 'ies'}"
-                if status == "fail":
-                    gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"rejected after {n} tries ({', '.join(why)}); {seen}"})
+            pp = person_photo(d)
+            if pp:
+                try:
+                    image_id = api("/api/images", raw=pp[0], ctype="image/png" if pp[0][:4] == b"\x89PNG" else "image/jpeg")["id"]
+                except Exception as e:
+                    print(f"  person photo upload failed ({type(e).__name__}), using a generated scene")
+                    pp = None
+            if pp:
+                raw, credit = pp
+                d["image_credit"], d["image_alt"] = credit, credit["person"]
+                gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"Licensed photo of {credit['person']} from Wikimedia Commons ({credit['license']}, {credit['author']}), {len(raw) // 1024} KB"})
+            else:
+                try:
+                    image_id, size, n, why, v, status = make_image(s, d)
+                    seen = f"vision check: {v.get('describe', 'no description')} relevance {v.get('relevance', '?')}/5, {n} tr{'y' if n == 1 else 'ies'}"
+                    if status == "fail":
+                        gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"rejected after {n} tries ({', '.join(why)}); {seen}"})
+                        ok = False
+                    elif status == "warn":
+                        gates.insert(6, {"name": "7 Image", "pass": True, "warn": True, "detail": f"Best of {n} tries, no people, minor issue: {', '.join(why)}; {seen}"})
+                    else:
+                        gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); {seen}"})
+                except Exception as e:
+                    gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"image failed: {e}"})
                     ok = False
-                elif status == "warn":
-                    gates.insert(6, {"name": "7 Image", "pass": True, "warn": True, "detail": f"Best of {n} tries, no people, minor issue: {', '.join(why)}; {seen}"})
-                else:
-                    gates.insert(6, {"name": "7 Image", "pass": True, "detail": f"Photo, no people, no text, not cartoon ({size // 1024} KB); {seen}"})
-            except Exception as e:
-                gates.insert(6, {"name": "7 Image", "pass": False, "detail": f"image failed: {e}"})
-                ok = False
         else:
             gates.insert(6, {"name": "7 Image", "pass": False, "detail": "skipped: text failed QC"})
         gates.append(demand_gate(d, dem))
