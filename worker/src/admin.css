@@ -204,3 +204,16 @@ ul.srcs.pl li{grid-template-columns:minmax(0,1fr) 44px}
 .tmap-tip{position:absolute;pointer-events:none;background:#111827;color:#fff;font-size:12px;line-height:1.35;padding:6px 9px;border-radius:6px;white-space:nowrap;z-index:2}
 .tmap-l{padding:6px 16px 14px;display:flex;align-items:center;gap:8px}
 @media (prefers-reduced-motion:reduce){.tmap .live .ring,.tmap .live.fresh .core{animation:none}.tmap .live .ring{opacity:.25;transform:scale(1.8)}}
+/* rankings */
+.rktbl td{vertical-align:top}
+.rkq{display:flex;gap:10px;align-items:flex-start}.rkq .dot{margin-top:6px;flex:none}.rkq b{display:block;font-weight:600}.rkq span{display:block}
+.rkc{white-space:nowrap;min-width:118px}
+.rk{display:inline-block;font:600 13px/1 "IBM Plex Mono",ui-monospace,monospace;padding:5px 8px;border-radius:6px;background:var(--soft);color:var(--mut)}
+.rk.p1{background:var(--ok-s);color:var(--ok)}.rk.p2{background:var(--warn-s);color:var(--warn)}.rk.p3{background:var(--soft);color:var(--ink)}
+.rk.none{font:500 12px/1 inherit;font-family:inherit;color:var(--mut)}.rk.wait{font:500 12px/1 inherit;font-family:inherit;opacity:.7}
+.tr{font:600 11px/1 "IBM Plex Mono",monospace;margin-left:6px}.tr.up{color:var(--ok)}.tr.dn{color:var(--bad)}
+.rkc .pg{display:block;font-size:11px;color:var(--mut);margin-top:5px}
+.rka{min-width:240px;max-width:420px}.rka a{font-weight:600;color:var(--ink)}.rka a:hover{text-decoration:underline}.rku{display:block;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:400px}
+.nowrap{white-space:nowrap}
+.aiqs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.aiq{display:inline-flex;gap:6px;align-items:baseline;padding:6px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px}.aiq b{font-family:"IBM Plex Mono",monospace}
+.rkl li{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.rkl li>div{flex:1;min-width:0}.rkl .bar{width:3px;align-self:stretch;border-radius:2px}.rkl .p{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--ink)}.rkl span{display:block}

@@ -352,6 +352,7 @@ const WORKER_ORIGIN = "https://autoblog.sunnyatlanta20.workers.dev";
 const pubBase = (s) => (s.base_url || `${WORKER_ORIGIN}/news/${s.id}`).replace(/\/$/, "");
 const ico = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
+  rank: ico('<path d="M4 20V13M10 20V8M16 20V4M2 20h20"/>'),
   pulse: ico('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
   home: ico('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
   queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
@@ -382,6 +383,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const live = (await q1(env, "SELECT COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
   const nav = [
     ["/admin", "home", "Overview", ""],
+    ["/admin/rankings", "rank", "Rankings", ""],
     ["/admin/traffic", "pulse", "Live traffic", live ? `<span class="ct hot">${live}</span>` : ""],
     ["/admin/queue", "queue", "Review queue", pend ? `<span class="ct hot">${pend}</span>` : ""],
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
@@ -408,7 +410,7 @@ function qcTable(qc) {
 const distTable = (dist) => dist.length ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Channel</th><th>Status</th><th>When</th><th>Detail</th></tr></thead><tbody>${dist.map((d) => `<tr><td>${esc(d.channel)}</td><td><span class="tag ${/ok|sent|2\d\d/.test(d.status) ? "ok" : "warn"}">${esc(d.status)}</span></td><td class="small">${esc(fmtET(d.at))}</td><td class="small mono">${esc(String(d.detail || "").slice(0, 160))}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted small">Not distributed yet. IndexNow, WebSub and the Google News sitemap fire when the story is approved.</p>';
 
 const stat = (k, v, s = "", href = "") => `<${href ? `a href="${href}"` : "div"} class="stat"><span class="k">${k}</span><span class="v">${v}</span>${s ? `<span class="s">${s}</span>` : ""}</${href ? "a" : "div"}>`;
-const SRC_LABEL = { gnews: "Google News", google: "Google Search", search: "Other search", social: "Social", direct: "Direct / email", internal: "Internal", other: "Other sites" };
+const SRC_LABEL = { gnews: "Google News", google: "Google Search", search: "Other search", ai: "AI search", social: "Social", direct: "Direct / email", internal: "Internal", other: "Other sites" };
 
 async function siteStats(env, s) {
   const t = dayISO(), w = dayISO(6), five = new Date(Date.now() - 300000).toISOString();
@@ -429,7 +431,7 @@ async function adminHome(req, env) {
   const stats = await Promise.all(sites.map((s) => siteStats(env, s)));
   const sum = (k) => stats.reduce((a, x) => a + x[k], 0);
   const runs = await qa(env, "SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 10");
-  const ranks = await qa(env, "SELECT site,query,position,title,at FROM gn_ranks WHERE position IS NOT NULL AND at>? ORDER BY position LIMIT 6", new Date(Date.now() - 86400000).toISOString());
+  const ranks = await qa(env, "SELECT site,query,position,title,at FROM gn_ranks WHERE engine='gnews' AND position IS NOT NULL AND at>? ORDER BY position LIMIT 6", new Date(Date.now() - 86400000).toISOString());
   const cards = sites.map((s, i) => { const x = stats[i]; return `<a class="card site-tile" href="/admin/s/${esc(s.id)}" style="--sc:${esc(s.accent)}"><div class="card-h"><span><i class="dot" style="background:${esc(s.accent)}"></i><b>${esc(s.name)}</b></span><span class="tag ${s.base_url ? "ok" : "warn"}">${s.base_url ? "Live" : "Not mounted"}</span></div>
 <div class="card-b"><div class="mini"><span><b>${fmtN(x.live)}</b>active now</span><span><b>${fmtN(x.today)}</b>views today</span><span><b>${fmtN(x.gn)}</b>Google News 7d</span><span><b>${fmtN(x.subs)}</b>subscribers</span></div><p class="small muted">${fmtN(x.pub)} published · ${x.pend ? `<b>${x.pend} awaiting review</b>` : "queue clear"} · ${esc(s.base_url ? new URL(s.base_url).host + new URL(s.base_url).pathname.replace(/\/$/, "") : "workers.dev preview")}</p></div></a>`; }).join("");
   const tl = runs.map((r) => `<li><time>${esc(ago(r.at))}</time><b>${esc(r.site)}</b> ${esc(String(r.summary || "").slice(0, 180))}</li>`).join("");
@@ -488,7 +490,7 @@ async function adminSite(req, env, id) {
   const tot = srcs.reduce((a, r) => a + r.n, 0) || 1;
   const top = await qa(env, "SELECT path, COUNT(*) n, SUM(src='gnews') g FROM views WHERE site=? AND day>=? GROUP BY path ORDER BY n DESC LIMIT 8", s.id, dayISO(6));
   const posts = Object.fromEntries((await qa(env, "SELECT id,slug,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 200", s.id)).map((p) => [p.slug, p]));
-  const ranks = await qa(env, "SELECT query, position, title, post_id, at FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE site=? GROUP BY query) ORDER BY position IS NULL, position", s.id);
+  const ranks = await qa(env, "SELECT query, position, title, post_id, at FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE site=? AND engine='gnews' GROUP BY query) ORDER BY position IS NULL, position", s.id);
   const hits = await qa(env, "SELECT at, path, src, country FROM views WHERE site=? ORDER BY id DESC LIMIT 12", s.id);
   const recent = await qa(env, "SELECT id,title,status,published_at,created_at FROM posts WHERE site=? ORDER BY created_at DESC LIMIT 6", s.id);
   const titleOf = (path) => { const slug = path.replace(/\/$/, "").split("/").pop(); return posts[slug]?.title || (slug ? path : "Homepage"); };
@@ -537,7 +539,7 @@ async function trafficJson(req, env) {
     top("utm_source || CASE WHEN utm_medium<>'' THEN ' / ' || utm_medium ELSE '' END"), top("utm_campaign"),
     top("site || '|' || path", "AND src<>'internal'"), top("site || '|' || path"),
     top("CASE WHEN city<>'' THEN city || ', ' || country ELSE country END", "", 12), top("device"), top("browser"), top("os"), top("site"),
-    qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
+    qa(env, `SELECT site, query, position, post_id FROM gn_ranks WHERE id IN (SELECT MAX(id) FROM gn_ranks WHERE engine='gnews' GROUP BY site, query)${site ? " AND site=?" : ""} ORDER BY position IS NULL, position`, ...(site ? [site] : [])),
   ]);
   const [pts, live, ctry] = await Promise.all([
     qa(env, `SELECT ROUND(lat,1) la, ROUND(lon,1) lo, MAX(city) city, MAX(country) country, COUNT(*) n FROM views WHERE ${W} AND lat IS NOT NULL GROUP BY la, lo ORDER BY n DESC LIMIT 500`, ...wb),
@@ -614,6 +616,69 @@ const col=(SITES[p.site]||{}).accent||'#1a73e8',r=(4+3*Math.sqrt(p.n)).toFixed(1
 g.style.setProperty('--c',col);g.append(el('circle',{r,class:'ring'}),el('circle',{r,class:'ring r2'}),el('circle',{r:(r*0.55).toFixed(1),class:'core'}));gL.append(g)}
 seen=now;leg.innerHTML=total?'<span class="live-dot"></span>'+total+' active now in '+m.live.length+' place'+(m.live.length>1?'s':'')+' · '+Object.keys(cn).length+' countries '+'in this range':Object.keys(cn).length?'No one active in the last 5 minutes · '+Object.keys(cn).length+' countries in this range':'No readers yet in this range'}
 window.tmap=draw;init()})()`;
+
+async function adminRankings(req, env) {
+  const u = new URL(req.url);
+  const sites = await allSites(env), byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const site = byId[u.searchParams.get("site")] ? u.searchParams.get("site") : "", only = u.searchParams.get("only") === "1";
+  const qs = (o) => { const p = new URLSearchParams({ ...(site ? { site } : {}), ...(only ? { only: "1" } : {}), ...o }); for (const [k, v] of [...p]) if (!v) p.delete(k); return `/admin/rankings${p.size ? `?${p}` : ""}`; };
+  const sw = site ? " AND site=?" : "", sa = site ? [site] : [];
+  const since = new Date(Date.now() - 28 * 86400000).toISOString().slice(0, 10);
+  const [rows, best, ai, gw, ent] = await Promise.all([
+    qa(env, `SELECT site, engine, query, position, title, url, post_id, at, rn FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY site, engine, query ORDER BY id DESC) rn FROM gn_ranks WHERE 1=1${sw}) WHERE rn<=2`, ...sa),
+    qa(env, `SELECT site, engine, query, MIN(position) best FROM gn_ranks WHERE position IS NOT NULL${sw} GROUP BY site, engine, query`, ...sa),
+    qa(env, `SELECT site, path, COALESCE(NULLIF(ref,''), NULLIF(utm_source,''), '') eng, COUNT(*) n, MAX(at) last FROM views WHERE src='ai' AND day>=?${sw} GROUP BY site, path, eng ORDER BY n DESC LIMIT 40`, since, ...sa),
+    qa(env, `SELECT site, path, COUNT(*) n, MAX(at) last FROM views WHERE src='google' AND day>=?${sw} GROUP BY site, path ORDER BY n DESC LIMIT 25`, since, ...sa),
+    qa(env, `SELECT site, path, src, COUNT(*) n FROM views WHERE src IN ('gnews','search') AND day>=?${sw} GROUP BY site, path, src`, since, ...sa),
+  ]);
+  const key = (r) => `${r.site}|${r.query}`, bestOf = Object.fromEntries(best.map((b) => [`${b.site}|${b.query}|${b.engine}`, b.best]));
+  const kw = {};
+  for (const r of rows) {
+    const g = (kw[key(r)] ||= { site: r.site, query: r.query, e: {}, at: "" });
+    const c = (g.e[r.engine] ||= {});
+    if (r.rn === 1) { Object.assign(c, { pos: r.position, title: r.title, url: r.url, post_id: r.post_id, at: r.at }); if (r.at > g.at) g.at = r.at; }
+    else c.prev = r.position;
+  }
+  let list = Object.values(kw).filter((g) => !site || g.site === site);
+  const ranked = (g) => Object.values(g.e).some((c) => c.pos != null);
+  const bestPos = (g) => Math.min(...Object.values(g.e).map((c) => c.pos ?? 999));
+  list.sort((a, b) => bestPos(a) - bestPos(b) || a.site.localeCompare(b.site) || a.query.localeCompare(b.query));
+  const all = list; if (only) list = list.filter(ranked);
+  const cnt = (e) => all.filter((g) => g.e[e]?.pos != null).length;
+  const p1 = all.filter((g) => Object.values(g.e).some((c) => c.pos != null && c.pos <= 10)).length;
+  const aiN = ai.reduce((a, r) => a + r.n, 0), gwN = gw.reduce((a, r) => a + r.n, 0);
+  const pageOf = (p) => Math.ceil(p / 10);
+  const cell = (g, e) => {
+    const c = g.e[e];
+    if (!c) return `<td class="rkc"><span class="rk wait" title="Not checked yet. Checks rotate every 30 minutes.">Queued</span></td>`;
+    const b = bestOf[`${g.site}|${g.query}|${e}`];
+    if (c.pos == null) return `<td class="rkc"><span class="rk none" title="Not in ${esc(ENGINES[e][1])}${b ? `. Best in 30 days: #${b}` : ""}">Not ranking</span>${c.prev != null ? '<span class="tr dn">dropped</span>' : ""}</td>`;
+    const d = c.prev == null ? "" : c.prev - c.pos;
+    const tr = c.prev == null && c.prev !== undefined ? '<span class="tr up">new</span>' : d > 0 ? `<span class="tr up">▲${d}</span>` : d < 0 ? `<span class="tr dn">▼${-d}</span>` : "";
+    return `<td class="rkc"><span class="rk ${c.pos <= 10 ? "p1" : c.pos <= 30 ? "p2" : "p3"}" title="${esc(c.title)}">#${c.pos}</span>${tr}<span class="pg">page ${pageOf(c.pos)}${b && b < c.pos ? ` · best #${b}` : ""}</span></td>`;
+  };
+  const article = (g) => {
+    const c = ["gnews", "bingnews", "bingweb"].map((e) => g.e[e]).filter((c) => c && c.pos != null).sort((a, b) => a.pos - b.pos)[0];
+    if (!c) return '<span class="muted small">None of our articles yet</span>';
+    const href = c.url || (c.post_id ? "" : "");
+    return `${href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}${href ? `<span class="mono small muted rku">${esc(href.replace(/^https?:\/\//, ""))}</span>` : ""}`;
+  };
+  const tr = list.map((g) => `<tr><td><div class="rkq"><i class="dot" style="background:${esc(byId[g.site]?.accent || "#888")}"></i><div><b>${esc(g.query)}</b><span class="small muted">${esc(byId[g.site]?.name || g.site)}</span></div></div></td>${cell(g, "gnews")}${cell(g, "bingnews")}${cell(g, "bingweb")}<td class="rka">${article(g)}</td><td class="small muted nowrap">${g.at ? esc(ago(g.at)) : ""}</td></tr>`).join("");
+  const siteChips = [["", "All blogs"], ...sites.filter((s) => s.base_url).map((s) => [s.id, s.name])].map(([id, l]) => `<a class="chip" href="${esc(qs({ site: id }))}"${id === site ? ' aria-current="page"' : ""}>${id ? `<i class="dot" style="background:${esc(byId[id].accent)}"></i>` : ""}${esc(l)}</a>`).join("");
+  const onlyChip = `<a class="chip" href="${esc(qs({ only: only ? "" : "1" }))}"${only ? ' aria-current="page"' : ""}>Ranking only</a>`;
+  const pathRow = (r, extra = "") => `<li><i class="bar" style="background:${esc(byId[r.site]?.accent || "#888")}"></i><div><a class="p" href="${esc((byId[r.site] ? new URL(pubBase(byId[r.site])).origin : "") + r.path)}" target="_blank" rel="noopener">${esc(r.path)}</a><span class="small muted">${esc(byId[r.site]?.name || r.site)}${extra} · last ${esc(ago(r.last))}</span></div><b>${fmtN(r.n)}</b></li>`;
+  const aiByEng = {}; for (const r of ai) aiByEng[AI_NAME(r.eng)] = (aiByEng[AI_NAME(r.eng)] || 0) + r.n;
+  const aiTiles = Object.entries(aiByEng).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<span class="aiq"><b>${fmtN(v)}</b>${esc(n)}</span>`).join("");
+  const gnN = ent.filter((r) => r.src === "gnews").reduce((a, r) => a + r.n, 0), seN = ent.filter((r) => r.src === "search").reduce((a, r) => a + r.n, 0);
+  return adminShell(env, "/admin/rankings", "Rankings", "Which keywords each blog ranks for, on which search engine, at what position and page, and which article is ranking. Checked automatically every 30 minutes in rotation.",
+    `<div class="chips tchips">${siteChips}${onlyChip}</div>
+<section class="stats">${stat("Keywords tracked", fmtN(all.length), `${Object.keys(ENGINES).length} engines each`)}${stat("On page 1 somewhere", fmtN(p1), "position 1 to 10")}${stat("Google News", fmtN(cnt("gnews")), `keywords ranking · ${fmtN(gnN)} visits, 28d`)}${stat("Bing News", fmtN(cnt("bingnews")), "keywords ranking")}${stat("Bing web", fmtN(cnt("bingweb")), `keywords on page 1 · ${fmtN(seN)} visits from Bing, Yahoo, DuckDuckGo, 28d`)}${stat("AI search", fmtN(aiN), "visits from AI answers, 28d")}</section>
+<section class="card"><div class="card-h"><h2>Keyword rankings by search engine</h2><span class="small muted">latest check · ▲▼ change since the previous check · hover a position for the ranking headline</span></div>
+${tr ? `<div class="tscroll"><table class="tbl rktbl"><thead><tr><th>Keyword · blog</th><th>Google News</th><th>Bing News</th><th>Bing web</th><th>Ranking article</th><th>Checked</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="empty"><b>${only ? "No keyword is ranking yet." : "No checks yet."}</b>${only ? "New sites usually need a few days of published articles before they appear." : "The first checks run within 30 minutes of a site going live."}</p>`}</section>
+<div class="split"><section class="card"><div class="card-h"><h2>AI search</h2><span class="small muted">ChatGPT, Perplexity, Copilot, Gemini, Claude and others · last 28 days</span></div><div class="card-b">${aiTiles ? `<div class="aiqs">${aiTiles}</div>` : ""}${ai.length ? `<ul class="rows rkl">${ai.map((r) => pathRow(r, ` · ${esc(AI_NAME(r.eng))}`)).join("")}</ul>` : '<p class="empty"><b>No visits from AI answers yet.</b>When ChatGPT, Perplexity, Copilot or Gemini cites one of our articles and a reader clicks it, the article and the AI engine show up here.</p>'}</div></section>
+<section class="card"><div class="card-h"><h2>Google Search</h2><span class="small muted">pages readers reached from google.com · last 28 days</span></div><div class="card-b">${gw.length ? `<ul class="rows rkl">${gw.map((r) => pathRow(r)).join("")}</ul>` : `<p class="empty"><b>No Google Search visits yet${gwN ? "" : ""}.</b>Pages appear here as soon as a reader arrives from a Google search.</p>`}</div></section></div>
+<p class="note info"><b>How this is measured.</b> Google News, Bing News and Bing web positions come from each engine's public US results feed, checked from Cloudflare (no personalisation). Google News lists up to 100 stories, Bing News its top stories, and Bing web its first page (positions 1 to 10), so "Not ranking" on Bing web means "not on page 1". Google does not publish web-search positions to anyone outside Search Console, so the Google Search panel shows real visits instead; add each domain to Google Search Console to get exact positions and search terms. AI engines don't publish which sources they cite, so the AI search panel counts real readers who clicked through from an AI answer.</p>`);
+}
 
 async function adminTraffic(req, env) {
   const u = new URL(req.url);
@@ -703,10 +768,13 @@ async function adminInquiries(env) {
 
 // ---------- traffic + Google News ----------
 const BOT_RE = /bot|crawl|spider|slurp|preview|headless|lighthouse|monitor|curl|wget|python|fetch/i;
+const AI_RE = /(^|\.)(chatgpt\.com|chat\.openai\.com|openai\.com|perplexity\.ai|copilot\.microsoft\.com|gemini\.google\.com|bard\.google\.com|claude\.ai|you\.com|phind\.com|meta\.ai|grok\.com|deepseek\.com|kagi\.com)$/;
+const AI_NAME = (h) => { h = String(h || "").toLowerCase(); return /chatgpt|openai/.test(h) ? "ChatGPT" : /perplexity/.test(h) ? "Perplexity" : /copilot/.test(h) ? "Microsoft Copilot" : /gemini|bard/.test(h) ? "Google Gemini" : /claude/.test(h) ? "Claude" : /you\.com/.test(h) ? "You.com" : /phind/.test(h) ? "Phind" : /meta\.ai/.test(h) ? "Meta AI" : /grok/.test(h) ? "Grok" : /deepseek/.test(h) ? "DeepSeek" : /kagi/.test(h) ? "Kagi" : h || "Other AI"; };
 function srcOf(ref, host) {
   let h = "";
   try { h = new URL(ref).host; } catch { return "direct"; }
   if (h === host) return "internal";
+  if (AI_RE.test(h)) return "ai";
   if (/news\.google\./.test(h)) return "gnews";
   if (/(^|\.)google\./.test(h)) return "google";
   if (/bing\.|duckduckgo\.|yahoo\.|ecosia\.|brave\.|search\./.test(h)) return "search";
@@ -743,7 +811,7 @@ async function recordHit(req, env) {
   const host = s.base_url ? new URL(s.base_url).host : new URL(WORKER_ORIGIN).host;
   let refHost = ""; try { refHost = new URL(b.r).host; } catch {}
   const u = b.u || {}, cf = req.cf || {}, ui = uaInfo(ua);
-  const src = srcOf(b.r, host);
+  const src = AI_RE.test(String(u.s || "").toLowerCase()) && !/^(gnews|google|search|social)$/.test(srcOf(b.r, host)) ? "ai" : srcOf(b.r, host);
   await env.DB.prepare("INSERT INTO views (site, day, at, path, src, ref, country, city, region, tz, org, device, browser, os, kw, ref_url, utm_source, utm_medium, utm_campaign, sid, vid, newv, lang, screen, lat, lon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .bind(s.id, at.slice(0, 10), at, path, src, refHost.slice(0, 120), cf.country || "", clip(cf.city, 60), clip(cf.region, 60), clip(cf.timezone, 40), clip(cf.asOrganization, 80),
       ui.device, ui.browser, ui.os, src === "internal" ? "" : clip(kwOf(b.r) || u.t, 120), src === "internal" ? "" : clip(b.r, 300),
@@ -753,32 +821,60 @@ async function recordHit(req, env) {
 const BEACON_JS = "(()=>{const U=__U__,S=__S__,g=(t,k)=>{try{let v=t.getItem(k);if(!v){v=Math.random().toString(36).slice(2,12);t.setItem(k,v);return[v,1]}return[v,0]}catch(e){return['',0]}};const[sid]=g(sessionStorage,'ab_s'),[vid,nv]=g(localStorage,'ab_v'),q=new URLSearchParams(location.search),t0=Date.now(),p=location.pathname;let done=0;const b=o=>{try{navigator.sendBeacon(U,JSON.stringify(o))}catch(e){}};b({s:S,p,r:document.referrer,sid,vid,nv,l:navigator.language,w:screen.width,u:{s:q.get('utm_source'),m:q.get('utm_medium'),c:q.get('utm_campaign'),t:q.get('utm_term')}});const end=()=>{if(done)return;done=1;b({s:S,e:1,p,sid,d:(Date.now()-t0)/1000})};addEventListener('pagehide',end);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')end()})})()";
 const BEACON = (s) => `<script>${BEACON_JS.replace("__U__", JSON.stringify(pubBase(s) + "/hit")).replace("__S__", JSON.stringify(s.id))}</script>`;
 
+const ENGINES = { gnews: ["Google News", "top 100"], bingnews: ["Bing News", "top stories"], bingweb: ["Bing", "page 1"] };
+const RANK_PER_RUN = 28; // free plan allows ~50 fetches per cron run
+const unEnt = (t) => String(t).replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+const xtag = (x, t) => unEnt((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
+const realUrl = (l) => { try { const u = new URL(unEnt(l)); return u.searchParams.get("url") || u.href; } catch { return ""; } };
+const rankUrl = (e, q) => {
+  const k = encodeURIComponent(q);
+  return e === "gnews" ? `https://news.google.com/rss/search?q=${k}&hl=en-US&gl=US&ceid=US:en`
+    : e === "bingnews" ? `https://www.bing.com/news/search?q=${k}&format=rss&cc=US&setlang=en-US`
+    : `https://www.bing.com/search?q=${k}&format=rss&cc=US&setlang=en-US`;
+};
+
 async function rankCheck(env) {
-  const at = now();
+  const at = now(), jobs = [], ctx = {};
+  const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
   for (const s of await allSites(env)) {
-    if (!s.enabled) continue;
-    const host = (s.base_url ? new URL(s.base_url).host : s.domain || "").replace(/^www\./, "");
-    const posts = await qa(env, "SELECT id,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 80", s.id);
-    const norm = (t) => String(t).toLowerCase().replace(/&[a-z#0-9]+;/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
-    const byTitle = Object.fromEntries(posts.map((p) => [norm(p.title), p]));
-    for (const q of parse(s.gnews, []).slice(0, 4)) {
-      let found = null;
-      try {
-        const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`, { headers: { "user-agent": "Mozilla/5.0 AutoBlog rank check" } });
-        const xml = await r.text();
-        const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 100);
-        items.some((m, i) => {
-          const title = (m[1].match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "";
-          const src = (m[1].match(/<source url="([^"]+)"/) || [])[1] || "";
-          const bare = title.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/\s+-\s+[^-]+$/, "");
-          const post = byTitle[norm(bare)];
-          if ((host && src.includes(host)) || post) { found = { position: i + 1, title: bare.slice(0, 200), post_id: post?.id || null }; return true; }
-          return false;
-        });
-      } catch { continue; }
-      await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id) VALUES (?,?,?,?,?,?)")
-        .bind(s.id, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null).run();
-    }
+    if (!s.enabled || !s.base_url) continue; // unmounted sites are noindex, nothing to rank
+    const bu = new URL(pubBase(s));
+    const posts = await qa(env, "SELECT id,slug,title FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 120", s.id);
+    ctx[s.id] = { s, host: bu.host.replace(/^www\./, ""), prefix: (bu.host.replace(/^www\./, "") + bu.pathname).replace(/\/$/, ""),
+      byTitle: Object.fromEntries(posts.map((p) => [norm(p.title), p])), bySlug: Object.fromEntries(posts.map((p) => [p.slug, p])) };
+    const qs = [...new Set([...parse(s.gnews, []).slice(0, 4), ...parse(s.keywords, [])].map((q) => String(q).trim()).filter(Boolean))].slice(0, 6);
+    for (const q of qs) for (const e of Object.keys(ENGINES)) jobs.push([s.id, q, e]);
+  }
+  if (!jobs.length) return;
+  const start = (Math.floor(Date.now() / 1800000) * RANK_PER_RUN) % jobs.length;
+  const pick = jobs.length <= RANK_PER_RUN ? jobs : Array.from({ length: RANK_PER_RUN }, (_, i) => jobs[(start + i) % jobs.length]);
+  for (const [sid, q, e] of pick) {
+    const c = ctx[sid];
+    let found = null;
+    try {
+      const r = await fetch(rankUrl(e, q), { headers: { "user-agent": "Mozilla/5.0 (compatible; AutoBlog rank check)", accept: "application/rss+xml,text/xml" } });
+      if (!r.ok) continue;
+      const items = [...(await r.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]).slice(0, 100);
+      items.some((x, i) => {
+        const raw = xtag(x, "title"), title = e === "gnews" ? raw.replace(/\s+-\s+[^-]+$/, "") : raw;
+        let url = "", post = null;
+        if (e === "gnews") {
+          const src = (x.match(/<source url="([^"]+)"/) || [])[1] || "";
+          post = c.byTitle[norm(title)];
+          if (!post && !src.replace(/^https?:\/\/(www\.)?/, "").startsWith(c.host)) return false;
+        } else {
+          url = realUrl(xtag(x, "link"));
+          const bare = url.replace(/^https?:\/\/(www\.)?/, "");
+          if (!bare.startsWith(c.prefix)) return false;
+          post = c.bySlug[bare.slice(c.prefix.length).replace(/^\/|\/.*$/g, "").split(/[?#]/)[0]] || c.byTitle[norm(title)];
+        }
+        if (post && !url) url = `${pubBase(c.s)}/${post.slug}`;
+        found = { position: i + 1, title: (post?.title || title).slice(0, 200), post_id: post?.id ?? null, url: url.slice(0, 300) };
+        return true;
+      });
+    } catch { continue; }
+    await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
   }
   await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
   await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
@@ -1059,6 +1155,7 @@ async function handle(req, env, ctx) {
     const nf = () => html("Not found", 404);
     if (p === "/admin") return html(await adminHome(req, env));
     if (p === "/admin/traffic") return html(await adminTraffic(req, env));
+    if (p === "/admin/rankings") return html(await adminRankings(req, env));
     if (p === "/admin/traffic.json") return trafficJson(req, env);
     if (p === "/admin/queue") return html(await adminQueue(req, env));
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
