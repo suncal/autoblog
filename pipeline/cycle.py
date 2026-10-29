@@ -292,7 +292,10 @@ def keyword_lead(d, dem):
         msg = (f'Search keyword: "{kw}". People also search: {", ".join(dem.get("related") or [])}.\n'
                f"Headline: {d['title']}\nMeta description: {d.get('meta_description', '')}\nFacts: {facts}\n\n"
                f"Rewrite the headline (55-90 characters). It MUST contain each of these words within its first 60 characters: {words}. "
-               "Write it as a real news headline: subject + verb + key fact, sentence case, no clickbait, no question marks, no colon before the keyword. "
+               "Write it the way page-one Google News headlines are written: lead with the named company, person or asset, then a strong verb, "
+               "then the single most specific number from the facts (dollar amount, percent, count or date) if there is one. "
+               "Put the keyword words naturally into that sentence, never as a label in front of it, and never repeat a word. "
+               "Sentence case, no clickbait, no question marks, no colon. "
                "Rewrite the meta description (120-155 characters) so it includes the keyword and says what happened. Use only facts given. "
                'Return ONLY JSON: {"title": "...", "meta_description": "..."}')
         try:
@@ -311,7 +314,8 @@ def keyword_lead(d, dem):
         if alt:
             kw = dem["keyword"] = max(alt, key=lambda x: len(toks(x)))
             print(f'  keyword switched to related search "{kw}" already in the headline')
-        elif len(toks(kw)) <= 3 and len(kw) + 2 + len(d["title"]) <= 110:
+        elif len(toks(kw)) <= 3 and not (toks(kw) & toks(d["title"])) and len(kw) + 2 + len(d["title"]) <= 110:
+            # only when no keyword word is already there: "Bithumb customers: bithumb hack…" reads as spam
             d["title"] = recase(kw[:1].upper() + kw[1:] + ": " + d["title"][:1].lower() + d["title"][1:])
     d["focus_keyword"] = kw
     print(f'  keyword "{kw}": title {"yes" if has(d["title"][:70]) else "no"}, meta {"yes" if has(d.get("meta_description", "")) else "no"}')
@@ -1205,24 +1209,33 @@ def run_site(s, args):
     return "attempted, drafts failed QC (see rejected_qc)" if writes else "no story with enough readable source text"
 
 
-def gnews_ranks(n=30):
-    """Google News blocks Cloudflare IPs, so the Worker hands its Google News rank checks to this run:
-    fetch each RSS search here and post the raw XML back; the Worker does the matching and storing."""
-    jobs = api("/api/rank-jobs?n=%d" % n).get("jobs", [])
+def gnews_ranks(n=60):
+    """Google News blocks Cloudflare IPs, so the Worker hands its Google News rank checks to this run
+    (plus a share of the Bing checks, which the Worker's cron alone can't get through): fetch each RSS
+    search here and post the raw XML back; the Worker does the matching and storing."""
+    jobs = api("/api/rank-jobs?n=%d&engines=gnews,bingnews,bingweb" % n).get("jobs", [])
     results = []
     for j in jobs:
-        r = {"site": j["site"], "query": j["query"]}
-        try:
-            r["xml"] = http(j["url"], headers={"Accept": "application/rss+xml,text/xml"}, timeout=15).decode("utf-8", "replace")[:400000]
-        except urllib.error.HTTPError as e:
-            r["error"] = f"HTTP {e.code}"
-        except Exception as e:
-            r["error"] = type(e).__name__
+        r = {"site": j["site"], "query": j["query"], "engine": j.get("engine", "gnews")}
+        for wait in (5, 15, None):  # Google rate-limits the shared Actions IP with 503/429; back off and retry
+            r.pop("error", None)
+            try:
+                r["xml"] = http(j["url"], headers={"Accept": "application/rss+xml,text/xml"}, timeout=15).decode("utf-8", "replace")[:400000]
+                break
+            except urllib.error.HTTPError as e:
+                r["error"] = f"HTTP {e.code}"
+                if e.code not in (429, 503) or wait is None:
+                    break
+            except Exception as e:
+                r["error"] = type(e).__name__
+                if wait is None:
+                    break
+            time.sleep(wait)
         results.append(r)
         time.sleep(1.5)
     saved = api("/api/ranks", {"results": results}).get("n", 0) if results else 0
     bad = sum(1 for r in results if "error" in r)
-    return f"Google News ranks: {saved} checked, {bad} failed"
+    return f"ranks: {saved} checked, {bad} failed"
 
 
 def reimage(site=None):
