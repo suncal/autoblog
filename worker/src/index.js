@@ -101,6 +101,14 @@ const PROMO = {
   ps: { kicker: "PaySums documents", h: "Pay stubs, W-2s, 1099s and leases in minutes.", feats: ["Preview free, with a watermark", "Clean PDF from $2.99, pay once", "Made in your browser, no account"], cta: "Browse documents", url: "https://paysums.com/documents/", note: "Any 10 documents for $29", art: "doc", p: "Pay stubs, tax forms, letters and leases. Preview free, then download a clean PDF from $2.99. Pay once, no account." },
   as: { kicker: "AscentWork", h: "Find employers that sponsor work visas.", feats: ["US, UK, Canada and Europe", "Search by country and role", "Visa routes explained"], cta: "Search sponsoring employers", url: "https://ascentwork.com/", note: "Free", art: "curve" },
 };
+// BrightPeak's paid offers. Each part shows only once its link is set (Stripe Payment Link, Cal.com page).
+const BP_OFFER = { audit_url: "", audit_price: "", book_url: "" };
+function bpOfferBox(s) {
+  const o = BP_OFFER, free = PROMO.bp;
+  const paid = o.audit_url && o.audit_price ? `<div class="ofr-c"><span class="sad-l">Done for you</span><b>Paid Meta ads audit</b><ul><li>Events Manager, pixel and Conversions API check</li><li>Campaign and account structure review</li><li>Written report with the fixes, in order</li></ul><div class="ofr-p"><strong>${esc(o.audit_price)}</strong><span>Fixed price · pay once</span></div><a class="btn" href="${esc(o.audit_url)}" rel="noopener">Buy the audit</a></div>` : "";
+  const book = o.book_url ? `<a class="btn ghost" href="${esc(o.book_url)}" rel="noopener">Book a call</a>` : "";
+  return `<aside class="ofr${paid ? " two" : ""}" aria-label="From BrightPeak Ads"><div class="ofr-c"><span class="sad-l">From BrightPeak Ads</span><b>${esc(free.h)}</b><ul>${free.feats.map((f) => `<li>${esc(f)}</li>`).join("")}</ul><div class="ofr-p"><strong>Free</strong><span>No obligation</span></div><div class="ofr-r"><a class="btn" href="${esc(utm(free.url, s, "offer"))}">${esc(free.cta)}</a>${book}</div></div>${paid}</aside>`;
+}
 const promo = (s) => { const p = PROMO[s.id]; return p ? (p.url.startsWith("/") ? { ...p, url: pubBase(s) + p.url } : p) : promoDefault(s); };
 const promoDefault = (s) => ({ kicker: s.name, h: s.cta_h, feats: [], cta: s.cta_text, url: s.cta_url, note: "", art: "bars" });
 function utm(u, s, medium) {
@@ -570,7 +578,7 @@ function renderArticle(req, s, post, related, opts = {}) {
     }
     if (i === 0 && d.pull) h += `<blockquote class="pq">${esc(String(d.pull).replace(/\s*\[\d+\]/g, ""))}</blockquote>`;
     if (i === 3 && s.id === "cb") h += blueNileBox(d);
-    if (i === 1) h += `<aside class="cta-card"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></aside>`;
+    if (i === 1) h += s.id === "bp" ? bpOfferBox(s) : `<aside class="cta-card"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></aside>`;
     if (i === 2) h += nlForm(s, "", "The stories that matter, in one email", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`);
     return h;
   }).join("");
@@ -615,7 +623,7 @@ ${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${sideAd(s, "mini")}</nav></aside></main>
 ${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
-<div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(promo(s).p || s.cta_p)}</p></div><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a></div></div>
+<div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(promo(s).p || s.cta_p)}</p></div><div class="band-b"><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a>${s.id === "bp" && BP_OFFER.book_url ? `<a class="btn inv ghost" href="${esc(BP_OFFER.book_url)}" rel="noopener">Book a call</a>` : ""}</div></div></div>
 ${footer(s, base)}`;
   return shell({ s, title: `${post.title} | ${s.name}`, desc: d.meta_description || post.dek, canonical: url, body: html, head, noindex: opts.noindex ?? !indexable(s) });
 }
