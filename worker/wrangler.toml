@@ -28,9 +28,9 @@ fallthrough = true
 # Secrets (wrangler secret put): RUN_SECRET, ADMIN_PIN, GH_DISPATCH_TOKEN (fine-grained, actions:write on suncal/autoblog)
 # Social Connect apps (see SOCIAL_SETUP.md): META_APP_ID/SECRET, THREADS_APP_ID/SECRET, LINKEDIN_CLIENT_ID/SECRET, X_CLIENT_ID/SECRET, PINTEREST_APP_ID/SECRET; optional SOCIAL_KEY
 
-# Every 30 min: Google News rank check, held-email sends, and the GitHub newsroom cycle every CYCLE_MINUTES (120 = every 2 hours)
+# Every 30 min: Google News rank check, held-email sends, and the GitHub newsroom cycle every CYCLE_MINUTES (720 = twice a day, 00:00 and 12:00 UTC: fits the free 2,000 Actions minutes with the other private repos)
 [vars]
-CYCLE_MINUTES = "120"
+CYCLE_MINUTES = "720"
 
 [triggers]
 crons = ["*/30 * * * *"]
