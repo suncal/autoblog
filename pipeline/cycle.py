@@ -398,7 +398,7 @@ BLOCKED = {"EIN Presswire", "openPR.com", "OpenPR", "Digital Journal", "Taiwan N
 
 def source_rank(i):
     # direct feeds first (text is fetchable), then known newsrooms, then the rest; newest first inside each tier
-    return (i["gnews"], i["publisher"] not in TRUSTED, -i["date"].timestamp())
+    return (not i.get("official"), i["gnews"], i["publisher"] not in TRUSTED, -i["date"].timestamp())
 
 
 def build_sources(c):
@@ -413,9 +413,134 @@ def build_sources(c):
     for it in chosen:
         if it["gnews"]:
             it["url"] = gnews_decode(it["url"]) or it["url"]
-        it["text"] = article_text(it["url"]) or it["desc"]
+        it["text"] = it.get("text") or article_text(it["url"]) or it["desc"]
         it["full"] = len(it["text"]) >= 400
     return chosen
+
+
+# ---------- primary sources: official documents we can report first ----------
+CRYPTO_RE = r"crypto|bitcoin|ether|digital asset|stablecoin|token|blockchain|defi|virtual currenc"
+SEC = "https://www.sec.gov/news/pressreleases.rss"
+BEA = "https://apps.bea.gov/rss/rss.xml"
+BLS = "https://www.bls.gov/feed/bls_latest.rss"
+FTC = "https://www.ftc.gov/feeds/press-release.xml"
+# (feed, publisher, optional title/summary filter). Only feeds tested to return readable full text.
+PRIMARY = {"ld": [(SEC, "U.S. SEC", None), ("https://www.federalreserve.gov/feeds/press_all.xml", "Federal Reserve", None),
+                  (BEA, "BEA", None), (BLS, "BLS", None)],
+           "cr": [(SEC, "U.S. SEC", CRYPTO_RE), ("https://www.cftc.gov/RSS/RSSGP/rssgp.xml", "CFTC", CRYPTO_RE)],
+           "ps": [(BEA, "BEA", r"income|wage|spending|price|inflation|employment"), (BLS, "BLS", None),
+                  (FTC, "FTC", r"fee|wage|pay|tax|scam|debt|credit|loan")],
+           "as": [("https://www.uscis.gov/news/rss-feed/59144", "USCIS", None)],
+           "bp": [("https://about.fb.com/news/feed/", "Meta Newsroom", r"ads?\b|advertis|business|instagram|whatsapp|threads|creator|ai\b"),
+                  (FTC, "FTC", r"advertis|marketing|influencer|review|endorse|social media")]}
+PRIMARY_HOURS = 12
+
+
+def covered(seed, urls, recent):
+    recent_urls = {u for r in recent for u in r.get("urls", [])}
+    if any(u in recent_urls for u in urls):
+        return True
+    for r in recent:
+        rt = toks(r["title"]) | set((r.get("topic_key") or "").split())
+        if rt and (len(seed & rt) / max(1, len(seed | rt)) >= 0.35 or len(seed & rt) >= 4):
+            return True
+    return False
+
+
+def primary_candidates(s, recent, items):
+    """Official releases (SEC, Fed, BEA, BLS, CFTC, USCIS, FTC, Meta) under 12h old that nobody else on the site has
+    covered yet. The document itself is the source of record; any news coverage we already gathered corroborates it."""
+    out, seen = [], set()
+    for url, name, flt in PRIMARY.get(s["id"], []):
+        try:
+            docs = read_feed(url, name)
+        except Exception as e:
+            print(f"  primary feed {name} failed: {type(e).__name__}")
+            continue
+        for doc in docs:
+            age_h = (NOW - doc["date"]).total_seconds() / 3600
+            if doc["url"] in seen or not doc["title"].isascii() or not 0 <= age_h <= PRIMARY_HOURS:
+                continue
+            if re.search(r"latest numbers|^(news|press) releases?$|schedule|calendar", doc["title"], re.I):
+                continue
+            if flt and not re.search(flt, doc["title"] + " " + doc["desc"], re.I):
+                continue
+            seed = toks(doc["title"])
+            if len(seed) < 3 or covered(seed, [doc["url"]], recent):
+                continue
+            seen.add(doc["url"])
+            doc["text"] = article_text(doc["url"])
+            if len(doc["text"]) < 1200:
+                continue
+            doc.update(publisher=name, gnews=False, official=True, full=True)
+            news = [i for i in items if i["publisher"] != name and related(toks(i["title"]), seed)]
+            out.append({"items": [doc] + news, "tokens": set(seed), "seed": seed, "primary": True,
+                        "pubs": {name} | {i["publisher"] for i in news}, "since_h": round(age_h, 1),
+                        # first-to-publish: the fewer outlets already on it, the bigger the head start
+                        "score": round(40 - age_h * 2 - min(len(news), 8), 2)})
+    return out
+
+
+# ---------- our own data: live figures from public market data (labelled delayed) ----------
+def coingecko():
+    try:
+        p = json.loads(http("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"))
+    except Exception:
+        return None
+    at = NOW.astimezone(ET_TZ)
+    lines = [f"{label} traded at ${p[k]['usd']:,.2f}, a 24-hour change of {p[k]['usd_24h_change']:+.1f}%."
+             for k, label in (("bitcoin", "Bitcoin"), ("ethereum", "Ether")) if k in p]
+    return {"publisher": "CoinGecko market data (delayed)", "title": f"Bitcoin and Ether prices at {at:%b %d, %Y %H:%M} ET",
+            "url": "https://www.coingecko.com/", "date": NOW, "gnews": False, "data": True, "full": True,
+            "text": f"Snapshot taken {at:%b %d, %Y at %H:%M} ET by the {{site}} data desk. " + " ".join(lines)}
+
+
+TICKER = re.compile(r"\((?:NASDAQ|Nasdaq|NYSE|NYSE American|Cboe)?:?\s*([A-Z]{1,5})\)|\$([A-Z]{2,5})\b")
+
+
+def nasdaq_quote(sym):
+    r = json.loads(http(f"https://api.nasdaq.com/api/quote/{urllib.parse.quote(sym)}/info?assetclass=stocks",
+                        headers={"User-Agent": BROWSER_UA, "Accept": "application/json"}, timeout=12))
+    d = r.get("data") or {}
+    p = d.get("primaryData") or {}
+    if not p.get("lastSalePrice", "").startswith("$"):
+        return None
+    name = re.sub(r"\s+(Common Stock|Class [A-C].*|Ordinary Shares.*|American Depositary.*)$", "", d.get("companyName") or sym)
+    t = f"{name} ({sym}) last traded at {p['lastSalePrice']}, {p.get('percentageChange') or 'unchanged'} on the session ({p.get('lastTradeTimestamp')})"
+    rng = ((d.get("keyStats") or {}).get("fiftyTwoWeekHighLow") or {}).get("value", "")
+    lo_hi = re.findall(r"[\d.]+", rng)
+    t += f"; 52-week range ${lo_hi[0]} to ${lo_hi[1]}." if len(lo_hi) == 2 else "."
+    return t
+
+
+def market_data(sources):
+    text = " ".join(x["title"] + " " + x["text"] for x in sources)
+    syms = []
+    for a, b in TICKER.findall(text):
+        t = a or b
+        if t not in syms and t not in {"US", "SEC", "CEO", "ETF", "GDP", "CPI", "AI", "USD", "FOMC", "IPO", "EPS"}:
+            syms.append(t)
+    lines = []
+    for sym in syms[:3]:
+        try:
+            q = nasdaq_quote(sym)
+        except Exception:
+            q = None
+        if q:
+            lines.append(q)
+    if not lines:
+        return None
+    at = NOW.astimezone(ET_TZ)
+    return {"publisher": "Nasdaq market data (delayed)", "title": f"Market snapshot at {at:%b %d, %Y %H:%M} ET",
+            "url": "https://www.nasdaq.com/market-activity/quotes", "date": NOW, "gnews": False, "data": True, "full": True,
+            "text": f"Snapshot taken {at:%b %d, %Y at %H:%M} ET by the {{site}} data desk. " + " ".join(lines)}
+
+
+def own_data(s, sources):
+    d = coingecko() if s["id"] == "cr" else market_data(sources) if s["id"] == "ld" else None
+    if d:
+        d["text"] = d["text"].replace("{site}", s["name"])
+    return d
 
 
 # ---------- writing ----------
@@ -433,6 +558,9 @@ Rules:
 - Length is strict: exactly 5 sections, each with exactly 3 paragraphs, each paragraph 3-4 sentences (about 750 words total). Drafts under 600 words are rejected.
 - Section headings are specific, informative, sentence case.
 - Explain why it matters for {audience}.
+- Depth over speed-reading: if a source is an official document (SEC, Federal Reserve, BLS, BEA, CFTC, FTC, USCIS or a company newsroom), lead with what that document itself says, state its exact rule, figure or date, and cite it first. Name who is affected and when it takes effect.
+- Include a section headed "What it means for readers" with the practical consequences, and a section headed "What we don't know yet" listing open questions the sources leave unanswered. Never fill gaps with guesses.
+- A source whose publisher ends in "market data (delayed)" is the newsroom's own snapshot: use its figures with the time stamp, say the prices are delayed, and never present them as a forecast.
 - Readers are mainly in the United States, then worldwide. Important world news is welcome, told for that reader. State money ONLY in US dollars ($). If a source gives a figure only in another currency (rupees, pounds, euros, yen...), leave that figure out; never convert it yourself. Never use crore, lakh or Indian number formats.
 Return ONLY a JSON object, no markdown fence:
 {{"title": "full news headline, 50-95 chars: subject + verb + the key fact or number, no clickbait",
@@ -834,8 +962,11 @@ def qc(s, d, sources):
     hours = int(s["range_hours"])
     oldest = min(x["date"] for x in sources)
     add("1 Freshness", (NOW - oldest).total_seconds() <= hours * 3600, f"oldest source {round((NOW - oldest).total_seconds() / 3600, 1)}h old, limit {hours}h")
-    pubs = sorted({x["publisher"] for x in sources})
-    add("2 Independent sources", len(pubs) >= 3, f"{len(pubs)} publishers: {', '.join(pubs)}")
+    pubs = sorted({x["publisher"] for x in sources if not x.get("data")})
+    official = [x["publisher"] for x in sources if x.get("official")]
+    # an official release (SEC, Fed, BLS...) is the source of record itself, so it stands without three reprints of it
+    add("2 Independent sources", len(pubs) >= 3 or bool(official),
+        f"official primary document: {official[0]}; {len(pubs)} publishers" if official else f"{len(pubs)} publishers: {', '.join(pubs)}")
     corpus = " ".join(x["title"] + " " + x["text"] for x in sources)
     src_nums = numbers(corpus)
     src_flat = corpus.replace(",", "")
@@ -1105,17 +1236,30 @@ def run_site(s, args):
     if need <= 0:
         return f"on schedule ({rec['today']}/{s['ppd']} today)"
     items = gather(s)
-    cl = rank_by_demand(cluster(items, rec["recent"]))
-    print(f"  {len(items)} fresh items, {len(cl)} candidate stories with 3+ publishers, {len(trending())} trending searches today")
+    prim = primary_candidates(s, rec["recent"], items)
+    # a news cluster about the same release as an official document is folded into that document's story
+    news = [c for c in cluster(items, rec["recent"]) if not any(related(c["seed"], p["seed"]) for p in prim)]
+    cl = rank_by_demand(prim + news)
+    if prim:
+        print(f"  {len(prim)} fresh official document(s): " + " | ".join(p["items"][0]["title"][:60] for p in prim))
+    print(f"  {len(items)} fresh items, {len(cl)} candidate stories (official or 3+ publishers), {len(trending())} trending searches today")
     if not cl:
-        return f"no qualifying story ({len(items)} items, none with 3+ publishers that isn't already covered)"
-    writes, done, goal = 0, [], min(need, 3)
+        return f"no qualifying story ({len(items)} items, no fresh official document and none with 3+ publishers that isn't already covered)"
+    writes, done, goal = 0, [], min(need, 2)  # depth over volume: at most two deep stories per site per cycle
     for c in cl[:8]:  # thin stories are skipped free; up to three good posts and five writes per site per cycle (Workers AI free budget)
         sources = build_sources(c)
         # Google News items only corroborate; at least two sources need readable article text
-        if sum(x["full"] for x in sources) < 2 or sum(len(x["text"]) for x in sources) < 1200:
+        official = any(x.get("official") for x in sources)
+        if not official and (sum(x["full"] for x in sources) < 2 or sum(len(x["text"]) for x in sources) < 1200):
             print(f"  skip: source text too thin ({sum(x['full'] for x in sources)} readable)")
             continue
+        try:
+            od = own_data(s, sources)
+        except Exception as e:
+            od = None
+            print(f"  own data unavailable: {type(e).__name__}")
+        if od:
+            sources.append(od)
         dem = c["demand"]
         print(f"  story: {sources[0]['title'][:90]} | {len(sources)} sources | score {c['score']} | qualified {c['since_h']}h ago")
         print(f'  demand: +{dem["boost"]} keyword "{dem["keyword"]}" trend "{dem["trend"]}" ~{dem["traffic"]} | {len(dem["related"])} autocomplete')
