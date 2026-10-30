@@ -1,7 +1,6 @@
 name: AutoBlog cycle
+# Started only by the Worker cron (every CYCLE_MINUTES) or by hand; no schedule here, to save Actions minutes.
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       site:
