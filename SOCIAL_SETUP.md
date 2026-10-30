@@ -2,9 +2,39 @@
 
 Auto-posting is built and deployed, but **everything is OFF**. Nothing posts until all three are true for a site + platform:
 
-1. a Worker secret named `SOCIAL_<SITE>_<PLATFORM>` exists with every field listed below,
-2. the platform is switched on for that site in **/admin/social**,
-3. the site's kill switch is set to **Allow posting** in /admin/social.
+1. the account is **connected** in **/admin/social** (Connect button, or a Worker secret as a fallback),
+2. the platform is switched on for that site,
+3. the site's kill switch is set to **Allow posting**.
+
+## Connect (the normal way)
+
+Every platform row in /admin/social has **Connect / Reconnect / Disconnect**. Connect sends you to the platform's own login page; you sign in there and approve. Claude never sees or types your password. Tokens are stored AES-GCM encrypted in D1 (`social_accounts`), never shown, and the `*/30` cron renews them before they expire where the platform allows (Threads, LinkedIn, X, Pinterest; Meta Page tokens don't expire). The row then reads "Connected as @handle · expires in N days". If several Pages/boards/orgs come back, you pick one.
+
+**Bluesky, Telegram and StockTwits** have no OAuth for this, so Connect opens a short form (Bluesky handle + app password; Telegram bot token + channel; StockTwits token). It is checked with the platform before saving.
+
+### One-time: create a developer app per provider (you do this, once for all sites)
+
+Register this exact redirect URI in each app, then store its ID and secret:
+
+| Provider | Covers | Redirect URI | Worker secrets |
+|---|---|---|---|
+| Meta (developers.facebook.com, Business app) | Facebook Page, Instagram | `https://autoblog.sunnyatlanta20.workers.dev/admin/social/callback/meta` | `META_APP_ID`, `META_APP_SECRET` |
+| Threads (Meta app with the Threads use case) | Threads | `…/admin/social/callback/threads` | `THREADS_APP_ID`, `THREADS_APP_SECRET` |
+| LinkedIn (linkedin.com/developers, Community Management API) | LinkedIn Page | `…/admin/social/callback/linkedin` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
+| X (developer.x.com, OAuth 2.0, Web App, Read and write) | X | `…/admin/social/callback/x` | `X_CLIENT_ID`, `X_CLIENT_SECRET` |
+| Pinterest (developers.pinterest.com) | Pinterest | `…/admin/social/callback/pinterest` | `PINTEREST_APP_ID`, `PINTEREST_APP_SECRET` |
+
+```bash
+npx wrangler secret put META_APP_ID
+```
+
+Repeat for each name. Optional: `SOCIAL_KEY` (a long random string) to encrypt tokens with their own key instead of RUN_SECRET — set it **before** connecting anything, because changing it later makes stored tokens unreadable (just Reconnect).
+
+Scopes requested — Meta: pages_show_list, pages_manage_posts, pages_read_engagement, instagram_basic, instagram_content_publish. Threads: threads_basic, threads_content_publish. LinkedIn: w_organization_social, r_organization_admin. X: tweet.read, tweet.write, users.read, offline.access. Pinterest: boards:read, pins:read, pins:write. Meta and LinkedIn may need app review before other people's accounts work; your own admin accounts work in development mode. X posting may need a paid API tier.
+
+## Fallback: Worker secrets
+
+The per-platform secrets below still work. A connected account wins over a secret.
 
 When a story publishes, one queue row is made per live platform. The `*/30` cron posts at most one row per platform per run, with a minimum gap and a daily cap per site:
 
@@ -32,7 +62,7 @@ Each secret is one JSON object. Run this from `autoblog/worker`, paste the JSON 
 npx wrangler secret put SOCIAL_BP_X
 ```
 
-Then open `/admin/social`, check that the platform row says "Off" instead of "Needs secret", click **Turn on**, and set the site to **Allow posting**. To stop instantly, click **Pause all posting** for the site. Queued rows wait and resume when you allow posting again.
+Then open `/admin/social`, check that the platform row says "Connected with a Worker secret", click **Turn on**, and set the site to **Allow posting**. To stop instantly, click **Pause all posting** for the site. Queued rows wait and resume when you allow posting again.
 
 ---
 

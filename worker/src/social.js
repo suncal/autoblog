@@ -1,3 +1,5 @@
+import { withAccounts } from "./accounts.js";
+
 // Social auto-posting: queue rows on publish, post them from the cron one platform at a time.
 // Credentials are Worker secrets (one JSON secret per site + platform) and are never logged or rendered.
 
@@ -48,11 +50,16 @@ export function socialConfig(s) {
   for (const p of Object.keys(d.platforms)) platforms[p] = { ...d.platforms[p], ...(c.platforms?.[p] || {}) };
   return { enabled: c.enabled === true, platforms };
 }
+// An account connected in /admin/social (preloaded by withAccounts) wins over a Worker secret.
 export function creds(env, cfg, pf) {
-  const raw = env[cfg.platforms[pf]?.secret];
-  if (!raw) return null;
-  let o;
-  try { o = JSON.parse(raw); } catch { return null; }
+  const name = cfg.platforms[pf]?.secret;
+  let o = env.__acct?.[name] || null;
+  if (!o) {
+    const raw = env[name];
+    if (!raw) return null;
+    try { o = JSON.parse(raw); } catch { return null; }
+  }
+  if (pf === "x" && o?.bearer) return o; // OAuth 2.0 user token from Connect
   return SECRET_KEYS[pf].every((k) => o?.[k]) ? o : null;
 }
 // A platform is live only when the site switch, the platform switch and complete credentials are all present.
@@ -120,7 +127,7 @@ export const ADAPTERS = {
   async x(c, p) {
     // Text only: X builds the card (hero image) from the article's og: tags.
     const url = "https://api.x.com/2/tweets";
-    const auth = await oauth1Header("POST", url, {}, c, crypto.randomUUID().replace(/-/g, ""), Math.floor(Date.now() / 1000));
+    const auth = c.bearer ? `Bearer ${c.bearer}` : await oauth1Header("POST", url, {}, c, crypto.randomUUID().replace(/-/g, ""), Math.floor(Date.now() / 1000));
     const r = await fetch(url, { method: "POST", headers: json({ authorization: auth }), body: JSON.stringify({ text: p.text }) });
     return { id: (await ok(r, "X")).data?.id };
   },
@@ -205,6 +212,7 @@ const nowISO = () => new Date().toISOString();
 
 // Called from the publish path. Queues one row per live platform; finance posts that break the rules are queued as held.
 export async function enqueueSocial(env, s, post) {
+  env = await withAccounts(env);
   if (!s?.base_url || !post?.slug) return 0;
   const cfg = socialConfig(s);
   let d = {};
@@ -225,6 +233,7 @@ export async function enqueueSocial(env, s, post) {
 
 // Cron: one platform at a time, at most one post per site+platform per run, inside each platform's gap and daily cap.
 export async function processSocial(env, { adapters = ADAPTERS, now = Date.now() } = {}) {
+  env = await withAccounts(env);
   const sites = (await env.DB.prepare("SELECT * FROM sites").all()).results;
   const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
   const iso = (ms) => new Date(ms).toISOString(), log = [];

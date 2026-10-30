@@ -3,6 +3,8 @@
 import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
 import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
+import { withAccounts, listAccounts } from "./accounts.js";
+import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -1524,6 +1526,8 @@ async function adminEmails(req, env) {
 const SOCIAL_LABEL = { x: "X", linkedin: "LinkedIn Page", facebook: "Facebook Page", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", telegram: "Telegram channel", pinterest: "Pinterest", stocktwits: "StockTwits" };
 const SOCIAL_STATUS = [["queued", "Queued"], ["held", "Held"], ["failed", "Failed"], ["posted", "Posted"], ["skipped", "Skipped"]];
 async function adminSocial(req, env, msg = "", bad = false) {
+  env = await withAccounts(env);
+  const accts = Object.fromEntries((await listAccounts(env)).map((r) => [`${r.site}|${r.platform}`, r]));
   const status = new URL(req.url).searchParams.get("status") || "queued";
   const sites = await allSites(env);
   const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
@@ -1534,9 +1538,13 @@ async function adminSocial(req, env, msg = "", bad = false) {
     const cfg = socialConfig(s);
     const pfs = Object.keys(cfg.platforms).map((pf) => {
       const pc = cfg.platforms[pf], has = !!creds(env, cfg, pf), live = isLive(env, cfg, pf);
-      const tag = live ? '<span class="tag ok">Live</span>' : !has ? `<span class="tag">Needs secret <code>${esc(pc.secret)}</code></span>` : pc.on ? '<span class="tag warn">On · site paused</span>' : '<span class="tag">Off</span>';
-      const btn = pc.on ? `<button class="b sec sm">Turn off</button>` : `<button class="b sec sm"${has ? "" : ' disabled title="Add the secret first (see SOCIAL_SETUP.md)"'}>Turn on</button>`;
-      return `<li class="row"><div><div class="meta"><b>${esc(SOCIAL_LABEL[pf] || pf)}</b> · ${tag}</div></div><div class="acts"><form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${pf}/${pc.on ? "off" : "on"}">${btn}</form></div></li>`;
+      const row = accts[`${s.id}|${pf}`], st = accountStatus(row), app = missingApp(env, pf), base = "/admin/social", sp = `${esc(s.id)}/${pf}`;
+      const tag = live ? '<span class="tag ok">Live</span>' : !has ? '<span class="tag">Not connected</span>' : pc.on ? '<span class="tag warn">On · site paused</span>' : '<span class="tag">Off</span>';
+      const who = row?.pending ? `<span class="tag warn">${esc(st.text)}</span>` : row?.data ? `Connected as <b>${esc(row.account || pf)}</b>${st ? ` · <span class="tag ${st.state}">${esc(st.text)}</span>` : ""}` : has ? "Connected with a Worker secret" : app ? `Set ${esc(app)} first (SOCIAL_SETUP.md)` : "Not connected";
+      const conn = app && !FORM[pf] ? "" : row?.pending ? `<a class="b pri sm" href="${base}/pick/${sp}">Finish choosing</a>` : `<a class="b ${has ? "sec" : "pri"} sm" href="${base}/connect/${sp}">${row?.data ? "Reconnect" : "Connect"}</a>`;
+      const disc = row ? `<form class="il" method="post" action="${base}/disconnect/${sp}"><button class="b sec sm">Disconnect</button></form>` : "";
+      const btn = pc.on ? `<button class="b sec sm">Turn off</button>` : `<button class="b sec sm"${has ? "" : ' disabled title="Connect the account first"'}>Turn on</button>`;
+      return `<li class="row"><div><div class="meta"><b>${esc(SOCIAL_LABEL[pf] || pf)}</b> · ${tag}</div><p class="d">${who}</p></div><div class="acts">${conn}${disc}<form class="il" method="post" action="${base}/site/${sp}/${pc.on ? "off" : "on"}">${btn}</form></div></li>`;
     }).join("");
     const kill = `<form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${cfg.enabled ? "off" : "on"}"><button class="b ${cfg.enabled ? "sec" : "pri"} sm">${cfg.enabled ? "Pause all posting" : "Allow posting"}</button></form>`;
     return `<section class="card"><div class="card-h"><h2><i class="dot" style="background:${esc(s.accent)}"></i> ${esc(s.name)} ${cfg.enabled ? '<span class="tag ok">Posting allowed</span>' : '<span class="tag bad">Paused</span>'}</h2>${kill}</div><ul class="rows">${pfs}</ul></section>`;
@@ -1544,7 +1552,7 @@ async function adminSocial(req, env, msg = "", bad = false) {
   const list = rows.map((r) => { const s = byId[r.site] || { name: r.site, accent: "#888" }; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · ${esc(SOCIAL_LABEL[r.platform] || r.platform)} · ${esc(ago(r.posted_at || r.tried_at || r.created_at))}${r.attempts ? ` · ${r.attempts}/${MAX_ATTEMPTS} tries` : ""}</div>
 <a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b sec sm">Skip</button></form>` : ""}</div></li>`; }).join("");
   const retryAll = status === "failed" && counts.failed ? `<form class="il" method="post" action="/admin/social/retry-failed"><button class="b sec sm">Retry all failed</button></form>` : "";
-  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<p class="note info"><b>Everything starts off.</b> A platform posts only when its site allows posting, the platform is turned on, and its Worker secret exists. Published stories queue one post per live platform; the 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p>`;
+  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<p class="note info"><b>Everything starts off.</b> A platform posts only when its site allows posting, the account is connected, and the platform is turned on. Connect opens the platform's own login page; tokens are stored encrypted and renew automatically where the platform allows. Published stories queue one post per live platform; the 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p>`;
   return adminShell(env, "/admin/social", "Social", "Automatic posts to X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Telegram, Pinterest and StockTwits.",
     `${note}<nav class="chips">${chips}</nav><section class="card">${retryAll ? `<div class="card-h"><span></span>${retryAll}</div>` : ""}${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section><div class="sgrid">${cards}</div>`);
 }
@@ -1726,6 +1734,12 @@ async function handle(req, env, ctx) {
     return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": `ab_admin=${exp}.${await hmac(env, `admin|${exp}`)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800` } });
   }
   if (p === "/admin/logout" && m === "POST") return new Response(null, { status: 303, headers: { location: "/admin", "set-cookie": "ab_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" } });
+  const cb = p.match(/^\/admin\/social\/callback\/([a-z]+)$/);
+  if (cb && m === "GET") {
+    // The platform redirects here; the Strict admin cookie isn't sent on that hop, so connect.js checks signed state + a nonce cookie instead.
+    const r = await connectCallback(req, env, cb[1]);
+    return new Response(null, { status: 302, headers: { location: r.go, "cache-control": "no-store", ...(r.cookie ? { "set-cookie": r.cookie } : {}) } });
+  }
   if (p === "/admin" || p.startsWith("/admin/")) {
     if (!(await adminOk(req, env))) return html(loginPage(), 401, { "x-robots-tag": "noindex" });
     const nf = () => html("Not found", 404);
@@ -1744,7 +1758,20 @@ async function handle(req, env, ctx) {
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
     if (p === "/admin/inquiries") return html(await adminInquiries(env));
     if (p === "/admin/emails") return html(await adminEmails(req, env));
-    if (p === "/admin/social") return html(await adminSocial(req, env));
+    if (p === "/admin/social") { const sq = new URL(req.url).searchParams; return html(await adminSocial(req, env, sq.get("msg") || "", sq.get("bad") === "1")); }
+    const cm = p.match(/^\/admin\/social\/(connect|pick|form|disconnect)\/([a-z0-9]+)\/([a-z]+)$/);
+    if (cm) {
+      const [, act, sid, pf] = cm, site = await getSite(env, sid);
+      if (!site || !PLATFORMS[pf]) return nf();
+      if (act === "disconnect" && m !== "POST") return go("/admin/social");
+      const r = act === "connect" ? await connectStart(req, env, sid, pf)
+        : act === "pick" ? await connectPick(req, env, sid, pf)
+        : act === "form" ? await connectForm(req, env, sid, pf, site.name)
+        : await connectDisconnect(env, sid, pf);
+      if (r.page) return html(await adminShell(env, "/admin/social", r.page.title, r.page.sub, r.page.inner), 200, { "cache-control": "no-store" });
+      if (r.go) return new Response(null, { status: 303, headers: { location: r.go, ...(r.cookie ? { "set-cookie": r.cookie } : {}) } });
+      return go(`/admin/social?msg=${encodeURIComponent(r.msg || "Done.")}${r.bad ? "&bad=1" : ""}`);
+    }
     if (m === "POST" && p === "/admin/social/retry-failed") {
       await env.DB.prepare("UPDATE social_queue SET status='queued', attempts=0, error='', created_at=? WHERE status='failed'").bind(now()).run();
       return go("/admin/social?status=queued");
@@ -1758,10 +1785,11 @@ async function handle(req, env, ctx) {
     sm = p.match(/^\/admin\/social\/site\/([a-z0-9]+)(?:\/([a-z]+))?\/(on|off)$/);
     if (sm && m === "POST") {
       const [, id, pf, to] = sm;
+      env = await withAccounts(env);
       const err = await setSocial(env, id, (cfg) => {
         if (!pf) { cfg.enabled = to === "on"; return ""; }
         if (!cfg.platforms[pf] || !PLATFORMS[pf]) return `${pf} is not a platform for ${id}.`;
-        if (to === "on" && !creds(env, cfg, pf)) return `Add the Worker secret ${cfg.platforms[pf].secret} before turning ${pf} on.`;
+        if (to === "on" && !creds(env, cfg, pf)) return `Connect ${SOCIAL_LABEL[pf] || pf} first.`;
         cfg.platforms[pf].on = to === "on";
         return "";
       });
@@ -1907,6 +1935,6 @@ export default {
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
     ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
-    ctx.waitUntil(processSocial(env).catch(() => {}));
+    ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };
