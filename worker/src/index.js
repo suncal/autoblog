@@ -781,7 +781,9 @@ async function kwRepair(env, id) {
   }
   const inLead = hasKw(firstSentence(d.sections?.[0]?.paras?.[0] || ""), kw), inMeta = hasKw(d.meta_description || "", kw);
   d.focus_keyword = kw;
-  d.seo = { v: KW_V, at: now(), keyword: kw, title: true, lead: inLead, meta: inMeta, fixed };
+  // a rejected rewrite (it changed a fact) is retried on later sweeps, up to 3 tries in all
+  const tries = (d.seo?.v === KW_V ? d.seo.tries || 1 : 0) + 1;
+  d.seo = { v: KW_V, at: now(), keyword: kw, title: true, lead: inLead, meta: inMeta, fixed, tries };
   const qc = parse(post.qc, {}) || {}, gates = Array.isArray(qc.gates) ? qc.gates : [];
   const gate = { name: "10 Search demand", pass: inLead, warn: true,
     detail: `keyword "${kw}" in headline${inLead ? ", first sentence" : ""}${inMeta ? ", meta" : ""}${fixed.length ? ` (auto-fixed: ${fixed.join(", ")})` : ""}` };
@@ -796,7 +798,7 @@ async function kwRepair(env, id) {
 // cron: repair stories published before this QC step existed (or by a path that skipped it), then re-ping
 // IndexNow so search engines recrawl the stronger page
 async function kwSweep(env, limit = 12) {
-  const rows = await qa(env, "SELECT id FROM posts WHERE status='published' AND COALESCE(json_extract(data,'$.seo.v'),0) < ? ORDER BY published_at DESC LIMIT ?", KW_V, limit);
+  const rows = await qa(env, "SELECT id FROM posts WHERE status='published' AND (COALESCE(json_extract(data,'$.seo.v'),0) < ? OR ((json_extract(data,'$.seo.lead')=0 OR json_extract(data,'$.seo.meta')=0) AND COALESCE(json_extract(data,'$.seo.tries'),1) < 3)) ORDER BY COALESCE(json_extract(data,'$.seo.v'),0), published_at DESC LIMIT ?", KW_V, limit);
   const done = [];
   for (const r of rows) { try { const x = await kwRepair(env, r.id); if (x) done.push(x); } catch {} }
   const ch = done.filter((x) => x.changed), bySite = {};
