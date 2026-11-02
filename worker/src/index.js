@@ -4,6 +4,7 @@ import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
 import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
 import { withAccounts, listAccounts } from "./accounts.js";
+import { rankKeywords } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -792,6 +793,7 @@ const WORKER_ORIGIN = "https://autoblog.sunnyatlanta20.workers.dev";
 const pubBase = (s) => (s.base_url || `${WORKER_ORIGIN}/news/${s.id}`).replace(/\/$/, "");
 const ico = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
+  target: ico('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'),
   rank: ico('<path d="M4 20V13M10 20V8M16 20V4M2 20h20"/>'),
   pulse: ico('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
   share: ico('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>'),
@@ -826,6 +828,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const nav = [
     ["/admin", "home", "Overview", ""],
     ["/admin/rankings", "rank", "Rankings", ""],
+    ["/admin/keywords", "target", "Keyword priority", ""],
     ["/admin/traffic", "pulse", "Live traffic", live ? `<span class="ct hot">${live}</span>` : ""],
     ["/admin/queue", "queue", "Review queue", pend ? `<span class="ct hot">${pend}</span>` : ""],
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
@@ -1138,6 +1141,44 @@ let busy=0;async function pull(){if(busy)return;busy=1;try{const u=new URL(locat
 L.querySelectorAll('[data-k]').forEach(e=>{const o=old[e.dataset.k];if(o!==undefined&&o!==e.dataset.p)e.classList.add(num(e.dataset.p)<num(o)?'rkfu':'rkfd')});tick()}}catch{}busy=0}
 setInterval(tick,1000);setInterval(()=>{if(!document.hidden)pull()},20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
 const b=$('rkchk');b.onclick=async()=>{b.disabled=true;b.textContent='Checking…';try{const r=await fetch('/admin/rankings/check',{method:'POST',credentials:'same-origin'});const j=await r.json();b.textContent=j.ok?'Checked '+j.n+' keywords':'Try again in '+j.wait+'s'}catch{b.textContent='Check failed'}await pull();setTimeout(()=>{b.disabled=false;b.textContent='Check now'},5000)};tick()})()`;
+
+async function adminKeywords(req, env) {
+  const u = new URL(req.url), sites = await allSites(env), byId = Object.fromEntries(sites.map((s) => [s.id, s]));
+  const site = byId[u.searchParams.get("site")] ? u.searchParams.get("site") : "";
+  const days = [7, 14, 30].includes(+u.searchParams.get("d")) ? +u.searchParams.get("d") : 30;
+  const qs = (o) => { const p = new URLSearchParams({ ...(site ? { site } : {}), ...(days !== 30 ? { d: String(days) } : {}), ...o }); for (const [k, v] of [...p]) if (!v) p.delete(k); return `/admin/keywords${p.size ? `?${p}` : ""}`; };
+  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const [posts, ranks, best, views] = await Promise.all([
+    qa(env, "SELECT id, site, slug, title, published_at, json_extract(data,'$.focus_keyword') fk, qc FROM posts WHERE status='published' AND published_at>? ORDER BY published_at DESC LIMIT 600", since),
+    qa(env, "SELECT site, engine, query, position, at, url, post_id FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY site, engine, lower(query) ORDER BY id DESC) rn FROM gn_ranks WHERE url NOT LIKE 'error:%') WHERE rn=1"),
+    qa(env, "SELECT site, lower(query) query, MIN(position) best FROM gn_ranks WHERE position IS NOT NULL GROUP BY site, lower(query)"),
+    qa(env, "SELECT site, path, COUNT(*) n FROM views WHERE src IN ('google','search','gnews','ai') AND day>=? GROUP BY site, path", since.slice(0, 10)),
+  ]);
+  const all = rankKeywords({ sites, posts, ranks, best, views });
+  const list = site ? all.filter((r) => r.site === site) : all;
+  const tags = { push: ["warn", "Push"], hold: ["ok", "Hold"], fix: ["bad", "Fix"], build: ["", "Build"], wait: ["", "Wait"] };
+  const why = (p) => `Position ${p.position}/35 · Site fit ${p.fit}/20 · Keyword quality ${p.quality}/15 · Freshness ${p.fresh}/15 · Search visits ${p.traffic}/10 · Articles on it ${p.cluster}/5`;
+  const tr = list.map((r) => {
+    const s = byId[r.site], base = pubBase(s), [tc, tl] = tags[r.action.tag];
+    const pos = r.pos != null ? `<span class="rk ${r.pos <= 10 ? "p1" : r.pos <= 30 ? "p2" : "p3"}">#${r.pos}</span><span class="pg">${esc(ENGINES[r.engine]?.[1] || r.engine)}</span>`
+      : r.checked ? `<span class="rk none">Not ranking</span>${r.best ? `<span class="pg">best #${r.best}</span>` : ""}` : '<span class="rk wait">Queued</span>';
+    return `<tr><td class="n"><b class="mono">${r.rank}</b>${site ? "" : `<span class="pg small muted">#${r.siteRank} on blog</span>`}</td>
+<td><div class="rkq"><i class="dot" style="background:${esc(s.accent)}"></i><div><b>${esc(r.keyword)}</b><span class="small muted">${esc(s.name)}</span></div></div></td>
+<td class="n" title="${esc(why(r.parts))}"><b class="mono">${r.score}</b><span class="kwbar"><i style="width:${r.score}%"></i></span></td>
+<td class="rkc">${pos}</td>
+<td class="rka">${r.posts.slice(0, 2).map((p) => `<a href="${esc(`${base}/${p.slug}`)}" target="_blank" rel="noopener">${esc(p.title)}</a>`).join("<br>")}${r.posts.length > 2 ? `<span class="small muted"> +${r.posts.length - 2} more</span>` : ""}<span class="small muted rku">${r.ageH < 48 ? `${Math.round(r.ageH)}h` : `${Math.floor(r.ageH / 24)}d`} old · ${fmtN(r.visits)} search visit${r.visits === 1 ? "" : "s"}</span></td>
+<td><span class="tag ${tc}">${tl}</span> <span class="small">${esc(r.action.text)}</span></td></tr>`;
+  }).join("");
+  const cnt = (t) => list.filter((r) => r.action.tag === t).length;
+  const siteChips = [["", "All blogs"], ...sites.filter((s) => s.base_url).map((s) => [s.id, s.name])].map(([id, l]) => `<a class="chip" href="${esc(qs({ site: id }))}"${id === site ? ' aria-current="page"' : ""}>${id ? `<i class="dot" style="background:${esc(byId[id].accent)}"></i>` : ""}${esc(l)}</a>`).join("");
+  const dayChips = [7, 14, 30].map((d) => `<a class="chip" href="${esc(qs({ d: d === 30 ? "" : String(d) }))}"${d === days ? ' aria-current="page"' : ""}>Last ${d} days</a>`).join("");
+  return adminShell(env, "/admin/keywords", "Keyword priority", "Every target keyword from new articles, force-ranked 1 to N: the higher it sits, the sooner it is worth pushing to the top of search. Hover a score to see why.",
+    `<div class="chips">${siteChips}</div><div class="chips">${dayChips}</div>
+<section class="stats">${stat("Keywords", fmtN(list.length), `from ${fmtN(new Set(list.flatMap((r) => r.posts.map((p) => p.id))).size)} articles`)}${stat("Push now", fmtN(cnt("push")), "ranking 4 to 20")}${stat("Fix first", fmtN(cnt("fix")), "vague keyword or not in headline")}${stat("Holding top 3", fmtN(cnt("hold")), "defend these")}</section>
+<section class="card"><div class="card-h"><h2>Force ranking</h2><span class="small muted">no ties · work top to bottom</span></div>
+${tr ? `<div class="tscroll"><table class="tbl rktbl"><thead><tr><th class="n">#</th><th>Keyword · blog</th><th class="n">Score</th><th>Best position now</th><th>Articles</th><th>Next move</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="empty"><b>No keywords yet.</b>Published articles from the last ${days} days appear here with their target keyword.</p>`}</section>
+<p class="note info"><b>How the score works (0 to 100).</b> Position: up to 35, highest at #4 to #10 because those are the cheapest to move into the top 3; #1 to #3 only need holding. Site fit: up to 20 when the keyword contains one of the blog's tracked phrases. Keyword quality: up to 15 for a specific 2 to 4 word phrase. Freshness: up to 15, fading over 7 days, because news ranks while it's new. Search visits in the period: up to 10. More than one article on the same keyword: up to 5. A vague keyword ("hurt", "market here") keeps only 30% of its score until it is replaced. Positions come from the same checks as the Rankings page.</p>`);
+}
 
 async function adminTraffic(req, env) {
   const u = new URL(req.url);
@@ -1754,6 +1795,7 @@ async function handle(req, env, ctx) {
     if (p === "/admin") return html(await adminHome(req, env));
     if (p === "/admin/traffic") return html(await adminTraffic(req, env));
     if (p === "/admin/rankings") return html(await adminRankings(req, env), 200, { "cache-control": "no-store" });
+    if (p === "/admin/keywords") return html(await adminKeywords(req, env), 200, { "cache-control": "no-store" });
     if (p === "/admin/rankings/check" && m === "POST") {
       const last = (await q1(env, "SELECT MAX(at) at FROM gn_ranks"))?.at, wait = last ? Math.ceil(60 - (Date.now() - new Date(last)) / 1000) : 0;
       if (wait > 0) return json({ ok: false, wait }, 429);
