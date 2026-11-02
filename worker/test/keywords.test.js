@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isJunk, suggest, siteTerms, rankKeywords, postKeyword, posPts } from "../src/keywords.js";
+import { isJunk, suggest, siteTerms, rankKeywords, postKeyword, posPts, hasKw, firstSentence, pickKeyword, sameFacts, keywordNeeds, topical } from "../src/keywords.js";
 
 const NOW = Date.parse("2026-11-02T12:00:00Z");
 const ago = (h) => new Date(NOW - h * 3600000).toISOString();
@@ -46,4 +46,48 @@ test("position points favour 4-10 over the top 3", () => {
 
 test("short real words are not filler", () => {
   for (const k of ["us economy", "datavault ai"]) assert.equal(isJunk(k), false, k);
+});
+
+const ST = { phrases: ["meta ads", "fed rates"], terms: new Set(["meta", "ads", "fed", "rates"]) };
+
+test("hasKw matches whole words only", () => {
+  assert.ok(hasKw("Meta Ads costs jump 20%", "meta ads"));
+  assert.ok(!hasKw("Metamorphic adsorption", "meta ads"));
+  assert.ok(!hasKw("anything", ""));
+});
+
+test("firstSentence stops at the first sentence end", () => {
+  assert.equal(firstSentence("The Fed held rates. Markets rose 2.5% after."), "The Fed held rates.");
+  assert.equal(firstSentence("No period here"), "No period here");
+});
+
+test("pickKeyword keeps a good keyword, replaces a vague one from the headline", () => {
+  assert.equal(pickKeyword("Meta Ads costs jump in Q3", ST, "meta ads costs"), "meta ads costs");
+  assert.equal(pickKeyword("Why Meta Ads costs jump in Q3", ST, "market here"), "meta ads");
+  const k = pickKeyword("Bitcoin miners sell reserves as prices slide", { phrases: [], terms: new Set() }, "hurt");
+  assert.ok(k && hasKw("Bitcoin miners sell reserves as prices slide", k) && k.split(" ").length >= 2);
+});
+
+test("sameFacts rejects rewrites that change numbers or citations", () => {
+  assert.ok(sameFacts("Rates rose 0.25% [1].", "Fed rates rose 0.25% [1]."));
+  assert.ok(!sameFacts("Rates rose 0.25% [1].", "Fed rates rose 0.5% [1]."));
+  assert.ok(!sameFacts("Rates rose 0.25% [1].", "Fed rates rose 0.25%."));
+});
+
+test("keywordNeeds flags a missing first-sentence and meta keyword", () => {
+  const post = { title: "Fed rates hold steady in November", data: { focus_keyword: "fed rates", meta_description: "The central bank paused.", sections: [{ h: "x", paras: ["The central bank paused. Fed rates stay put."] }] } };
+  const n = keywordNeeds(post, ST);
+  assert.equal(n.kw, "fed rates");
+  assert.ok(n.needLead && n.needMeta && !n.changedKw);
+});
+
+test("topical prefers shared headline words, then recency", () => {
+  const post = { id: 1, title: "Fed rates hold steady", data: {} };
+  const rows = [
+    { id: 2, title: "Bitcoin slides", published_at: "2026-11-02" },
+    { id: 3, title: "What fed rates mean for mortgages", published_at: "2026-10-01" },
+    { id: 4, title: "Rates and the dollar", published_at: "2026-10-20" },
+    { id: 1, title: "Fed rates hold steady", published_at: "2026-11-01" },
+  ];
+  assert.deepEqual(topical(post, rows, 3).map((r) => r.id), [3, 4, 2]);
 });

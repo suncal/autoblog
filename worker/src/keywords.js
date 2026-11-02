@@ -111,3 +111,54 @@ export function rankKeywords({ sites, posts, ranks = [], best = [], views = [], 
   out.forEach((r, i) => { r.rank = i + 1; r.siteRank = per[r.site] = (per[r.site] || 0) + 1; });
   return out;
 }
+
+// ---------- QC keyword repair (runs on every publish and in the cron sweep) ----------
+export const hasKw = (text, kw) => !!kw && ` ${norm(text)} `.includes(` ${norm(kw)} `);
+export const firstSentence = (t) => (String(t || "").match(/^.*?[.!?](?=\s+[A-Z"“'(]|\s*$)/s) || [String(t || "")])[0].trim();
+const real = (x) => !STOP.has(x) && x.length > 2;
+
+// The keyword an article targets: specific (2 to 4 words), not filler, and word-for-word in the headline.
+// Keeps the current one when it already qualifies; otherwise the site's tracked phrase in the headline,
+// else the best 2-3 word run of the headline (site terms and names score highest; exact figures are rarely searched).
+export function pickKeyword(title, site, current = "") {
+  const cur = norm(current), n = words(cur).length;
+  if (cur && !isJunk(cur) && n >= 2 && n <= 4 && hasKw(title, cur)) return cur;
+  const phrase = (site.phrases || []).find((g) => { const k = words(g).length; return k >= 2 && k <= 4 && !isJunk(g) && hasKw(title, g); });
+  if (phrase) return norm(phrase);
+  const w = words(title), raw = String(title).split(/\s+/), capped = raw.filter((x) => /^[A-Z]/.test(x));
+  // in Title Case every word is capitalised, so capitals only mark names in sentence-case headlines
+  const caps = new Set(capped.length > raw.length * 0.6 ? [] : capped.map((x) => norm(x)));
+  let best = "", bs = -1;
+  for (const len of [3, 2]) for (let i = 0; i + len <= w.length; i++) {
+    const run = w.slice(i, i + len);
+    if (!real(run[0]) || !real(run[len - 1]) || run.some((x) => x.length < 2)) continue;
+    const k = run.join(" ");
+    if (isJunk(k)) continue;
+    const sc = run.reduce((a, x) => a + (site.terms?.has(x) ? 3 : 0) + (/\d/.test(x) ? -3 : 0) + (caps.has(x) ? 1 : 0) + (real(x) ? 1 : 0), 0) - i * 0.1 + (len === 3 ? 0.5 : 0);
+    if (sc > bs) { bs = sc; best = k; }
+  }
+  return best || (cur && hasKw(title, cur) ? cur : "");
+}
+
+// a model rewrite may only rephrase: the same numbers and the same [n] citations, or it is thrown away
+export const nums = (t) => [...String(t).matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0].replace(/,/g, "")).sort().join("|");
+export const cites = (t) => [...String(t).matchAll(/\[\d+\]/g)].map((m) => m[0]).sort().join("");
+export const sameFacts = (a, b) => nums(a) === nums(b) && cites(a) === cites(b);
+
+// what a published article still needs so its keyword sits in the headline, first sentence and meta description
+export function keywordNeeds(post, site) {
+  const d = typeof post.data === "string" ? parse(post.data, {}) : post.data || {};
+  const kw = pickKeyword(post.title, site, postKeyword(post));
+  const lead = d.sections?.[0]?.paras?.[0] || "";
+  return { kw, d, lead, first: firstSentence(lead), changedKw: kw !== postKeyword(post),
+    needLead: !!kw && !!lead && !hasKw(firstSentence(lead), kw), needMeta: !!kw && !hasKw(d.meta_description || "", kw) };
+}
+
+// pick related stories on the same topic (shared headline words), newest first, so links concentrate on the keyword
+export function topical(post, rows, n = 3) {
+  const mine = new Set(words(`${post.title} ${postKeyword(post)}`).filter(real));
+  return rows.filter((r) => r.id !== post.id)
+    .map((r) => ({ r, o: words(r.title).filter((x) => real(x) && mine.has(x)).length }))
+    .sort((a, b) => b.o - a.o || String(b.r.published_at).localeCompare(String(a.r.published_at)))
+    .slice(0, n).map((x) => x.r);
+}

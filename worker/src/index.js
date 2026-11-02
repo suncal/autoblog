@@ -4,7 +4,7 @@ import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
 import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
 import { withAccounts, listAccounts } from "./accounts.js";
-import { rankKeywords } from "./keywords.js";
+import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -733,9 +733,92 @@ const indexNowKey = async (env) => (await hmac(env, "indexnow")).slice(0, 32);
 const logDist = (env, postId, channel, status, detail = "") =>
   env.DB.prepare("INSERT INTO distribution (post_id, at, channel, status, detail) VALUES (?,?,?,?,?)").bind(postId, now(), channel, status, String(detail).slice(0, 300)).run();
 
+// ---------- QC: keyword repair ----------
+// Every published story must target a specific 2-4 word search phrase that sits word-for-word in the headline,
+// the first sentence and the meta description. Runs before distribution on every publish, and the cron sweeps
+// older stories. The model may only rephrase: any rewrite that changes a number or a citation is thrown away.
+const KW_V = 1;
+const aiText = async (env, prompt, max = 200) => {
+  const r = await env.AI.run(WRITE_MODEL, { messages: [{ role: "user", content: prompt }], max_tokens: max, temperature: 0.2 });
+  return String(typeof r.response === "string" ? r.response : "").trim().replace(/^["“']+|["”']+$/g, "").trim();
+};
+async function aiKeyword(env, title, site) {
+  try {
+    const k = kwNorm(await aiText(env, `Headline: "${title}"\n\nWhich 2 to 4 consecutive words of this headline would a reader most likely type into Google to find this story? Prefer names, products, companies, tickers and topics over verbs and exact figures. Answer with only those words, copied exactly from the headline.`, 30));
+    const n = k.split(" ").length;
+    return k && n >= 2 && n <= 4 && !isJunk(k) && hasKw(title, k) ? k : "";
+  } catch { return ""; }
+}
+async function aiWorkIn(env, text, kw, what) {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const out = await aiText(env, `Rewrite this ${what} so it naturally contains the exact phrase "${kw}" (same words, same order), ideally near the start. Keep every fact, number, name and [n] citation exactly as written. Do not add claims or hype. Reply with only the rewritten ${what}.\n\n${text}`, 220);
+      if (out && hasKw(out, kw) && sameFacts(text, out) && out.length < text.length * 1.8 + 40) return out;
+    } catch {}
+  }
+  return "";
+}
+async function kwRepair(env, id) {
+  const post = await env.DB.prepare("SELECT id,site,slug,title,data,qc FROM posts WHERE id=? AND status='published'").bind(id).first();
+  if (!post) return null;
+  const s = await getSite(env, post.site), st = siteTerms(s);
+  let { kw, d, lead, first, needLead, needMeta } = keywordNeeds(post, st);
+  const old = d.focus_keyword || "", fixed = [];
+  // a weak or missing keyword: let the model choose from the headline, the heuristic is the fallback
+  if (kw !== kwNorm(old) || isJunk(kw) || !kw) {
+    kw = (await aiKeyword(env, post.title, s)) || kw || pickKeyword(post.title, st, "");
+    needLead = !!kw && !!lead && !hasKw(first, kw); needMeta = !!kw && !hasKw(d.meta_description || "", kw);
+  }
+  if (!kw) return null;
+  if (kwNorm(old) !== kw) fixed.push(`keyword "${old || "none"}" -> "${kw}"`);
+  if (needLead) {
+    const nf = await aiWorkIn(env, first, kw, "sentence");
+    if (nf) { d.sections[0].paras[0] = nf + lead.slice(first.length); fixed.push("first sentence"); }
+  }
+  if (needMeta && d.meta_description) {
+    const nm = await aiWorkIn(env, d.meta_description, kw, "meta description");
+    if (nm && nm.length <= 170) { d.meta_description = nm; fixed.push("meta description"); }
+  }
+  const inLead = hasKw(firstSentence(d.sections?.[0]?.paras?.[0] || ""), kw), inMeta = hasKw(d.meta_description || "", kw);
+  d.focus_keyword = kw;
+  d.seo = { v: KW_V, at: now(), keyword: kw, title: true, lead: inLead, meta: inMeta, fixed };
+  const qc = parse(post.qc, {}) || {}, gates = Array.isArray(qc.gates) ? qc.gates : [];
+  const gate = { name: "10 Search demand", pass: inLead, warn: true,
+    detail: `keyword "${kw}" in headline${inLead ? ", first sentence" : ""}${inMeta ? ", meta" : ""}${fixed.length ? ` (auto-fixed: ${fixed.join(", ")})` : ""}` };
+  const gi = gates.findIndex((g) => /^10 /.test(g.name || ""));
+  if (gi >= 0) gates[gi] = { ...gates[gi], ...gate }; else gates.push(gate);
+  qc.gates = gates;
+  const changed = fixed.length > 0;
+  await env.DB.prepare(`UPDATE posts SET data=?, qc=?${changed ? ", updated_at=?" : ""} WHERE id=?`)
+    .bind(...[JSON.stringify(d), JSON.stringify(qc), ...(changed ? [now()] : []), id]).run();
+  return { id, site: post.site, slug: post.slug, kw, fixed, changed };
+}
+// cron: repair stories published before this QC step existed (or by a path that skipped it), then re-ping
+// IndexNow so search engines recrawl the stronger page
+async function kwSweep(env, limit = 12) {
+  const rows = await qa(env, "SELECT id FROM posts WHERE status='published' AND COALESCE(json_extract(data,'$.seo.v'),0) < ? ORDER BY published_at DESC LIMIT ?", KW_V, limit);
+  const done = [];
+  for (const r of rows) { try { const x = await kwRepair(env, r.id); if (x) done.push(x); } catch {} }
+  const ch = done.filter((x) => x.changed), bySite = {};
+  for (const x of ch) (bySite[x.site] ||= []).push(x);
+  const key = await indexNowKey(env);
+  for (const [sid, xs] of Object.entries(bySite)) {
+    const s = await getSite(env, sid);
+    if (!indexable(s)) continue;
+    const base = pubBase(s);
+    try {
+      const res = await fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ host: new URL(base).host, key, keyLocation: `${base}/${key}.txt`, urlList: xs.map((x) => `${base}/${x.slug}`) }) });
+      for (const x of xs) await logDist(env, x.id, "indexnow", res.ok ? "ok" : "error", `keyword refresh, HTTP ${res.status}`);
+    } catch {}
+  }
+  return done;
+}
+
 async function distribute(req, env, id) {
   const post = await env.DB.prepare("SELECT id,site,slug,title,dek,data,image_id FROM posts WHERE id=? AND status='published'").bind(id).first();
   if (!post) return;
+  try { await kwRepair(env, id); } catch {}
   const s = await getSite(env, post.site);
   if (!indexable(s)) return logDist(env, id, "all", "waiting", "No domain set (base_url empty), so nothing was pinged.");
   // Social: queues rows only for platforms that are switched on with credentials; the cron posts them.
@@ -1959,7 +2042,8 @@ async function handle(req, env, ctx) {
     if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
     const post = await env.DB.prepare("SELECT * FROM posts WHERE site=? AND slug=? AND status='published'").bind(s.id, rest).first();
     if (!post) return html(shell({ s, title: "Story not found", body: `${header(s, siteBase(req, s))}<main class="idx"><h1>Story not found</h1><p><a href="${esc(siteBase(req, s))}/">See the latest news</a></p></main>`, noindex: true }), 404);
-    const related = (await env.DB.prepare("SELECT slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 3").bind(s.id, post.id).all()).results;
+    // related stories share the headline's words, so internal links point at the same keyword cluster
+    const related = topical(post, (await env.DB.prepare("SELECT id,slug,title,image_id,published_at FROM posts WHERE site=? AND status='published' AND id<>? ORDER BY published_at DESC LIMIT 150").bind(s.id, post.id).all()).results);
     const next = await env.DB.prepare("SELECT slug,title FROM posts WHERE site=? AND status='published' AND published_at<? ORDER BY published_at DESC LIMIT 1").bind(s.id, post.published_at).first();
     const tmap = await topicMap(env, s), ptags = (() => { try { return JSON.parse(post.data).tags || []; } catch { return []; } })();
     const topics = [...new Set(ptags.map(tagSlug))].filter((k) => (tmap.get(k)?.rows.length || 0) >= TOPIC_MIN).map((k) => [k, tmap.get(k)]);
@@ -1981,6 +2065,7 @@ export default {
     ctx.waitUntil(rankCheck(env));
     ctx.waitUntil(dispatchCycle(env).catch(() => {}));
     ctx.waitUntil(autoPublishHeld(env, ctx).catch(() => {}));
+    ctx.waitUntil(kwSweep(env).catch(() => {}));
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
