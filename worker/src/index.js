@@ -841,7 +841,7 @@ async function distribute(req, env, id) {
 }
 
 // ---------- QC score ----------
-// Starts at 100 and drops for each warning. Any failed gate (other than the human gate) blocks auto-publish outright.
+// Starts at 100 and drops for each warning. Any failed gate blocks auto-publish outright, except the human gate and search demand on a story people do search for.
 const AUTO_SCORE = 85;
 const isHuman = (g) => /human approval/i.test(g?.name || "");
 function qcScore(gates) {
@@ -854,7 +854,10 @@ function qcScore(gates) {
   }
   return Math.max(0, sc);
 }
-const autoOk = (gates) => gates.length > 1 && gates.every((g) => isHuman(g) || g.pass) && qcScore(gates) >= AUTO_SCORE;
+// Search demand fails a draft when its keyword misses the headline or nobody is searching. A missed keyword is repaired after publishing
+// (kwRepair picks one from the headline), so only a story with no demand at all stays held.
+const demandLive = (g) => /search demand/i.test(g.name || "") && (/trending "/i.test(g.detail || "") || +(/(\d+) matching autocomplete/i.exec(g.detail || "")?.[1] || 0) >= 3);
+const autoOk = (gates) => gates.length > 1 && gates.every((g) => isHuman(g) || g.pass || demandLive(g)) && qcScore(gates) >= AUTO_SCORE;
 function markAuto(gates) {
   const h = gates.find(isHuman), sc = qcScore(gates);
   if (h) Object.assign(h, { pass: true, warn: false, detail: `Auto-published: QC score ${sc}/100, no gate failed` });
