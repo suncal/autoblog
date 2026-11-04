@@ -559,7 +559,7 @@ Rules:
 - Section headings are specific, informative, sentence case.
 - Explain why it matters for {audience}.
 - Depth over speed-reading: if a source is an official document (SEC, Federal Reserve, BLS, BEA, CFTC, FTC, USCIS or a company newsroom), lead with what that document itself says, state its exact rule, figure or date, and cite it first. Name who is affected and when it takes effect.
-- Include a section headed "What it means for readers" with the practical consequences, and a section headed "What we don't know yet" listing open questions the sources leave unanswered. Never fill gaps with guesses.
+- Include a section headed "What it means for readers" with the practical consequences, and a section headed "What isn't known yet" listing open questions the sources leave unanswered. Never fill gaps with guesses.
 - A source whose publisher ends in "market data (delayed)" is the newsroom's own snapshot: use its figures with the time stamp, say the prices are delayed, and never present them as a forecast.
 - Readers are mainly in the United States, then worldwide. Important world news is welcome, told for that reader. State money ONLY in US dollars ($). If a source gives a figure only in another currency (rupees, pounds, euros, yen...), leave that figure out; never convert it yourself. Never use crore, lakh or Indian number formats.
 Return ONLY a JSON object, no markdown fence:
@@ -783,6 +783,12 @@ def vary_phrases(s, d):
     return d
 
 
+def neutral_heading(h):
+    """Gate 6 bans first person in headings too, so a stock heading the model writes from habit never costs a whole article."""
+    h = re.sub(r"\bwhat (?:we|I) (?:still )?(?:don['’]t|do not) (?:yet )?know(?: yet)?\b", "What isn't known yet", str(h), flags=re.I)
+    return re.sub(r"\bwhat (?:we|I) (?:do )?know\b", "What is known", h, flags=re.I)
+
+
 def polish(s, d):
     """Mechanical fixes the model keeps missing, so QC judges the writing, not the formatting."""
     m = fit_meta(d.get("meta_description"))
@@ -794,7 +800,7 @@ def polish(s, d):
     fix_headline(d)
     d["title"] = recase(d.get("title", ""))
     for sec in d.get("sections") or []:
-        sec["h"] = recase(sec.get("h", ""))
+        sec["h"] = recase(neutral_heading(sec.get("h", "")))
     return vary_openers(s, vary_openers(s, vary_phrases(s, vary_phrases(s, d))))
 
 

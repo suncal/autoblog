@@ -1636,7 +1636,13 @@ async function dispatchCycle(env) {
   // CYCLE_MINUTES: 30 = every Worker cron tick, 60 = hourly, 120 = every two hours (Actions minutes are the limit on a private repo)
   const every = Math.max(30, Number(env.CYCLE_MINUTES) || 60), now = new Date();
   const slot = Math.floor((now.getUTCHours() * 60 + now.getUTCMinutes()) / 30);
-  if (!env.GH_DISPATCH_TOKEN || slot % (every / 30 | 0)) return;
+  if (!env.GH_DISPATCH_TOKEN) return;
+  if (slot % (every / 30 | 0)) {
+    // daily floor: at 18:00 UTC run one catch-up cycle if any enabled site has published nothing today
+    if (slot !== 36) return;
+    const { n } = await env.DB.prepare("SELECT COUNT(*) n FROM sites s WHERE s.enabled=1 AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.site=s.id AND p.status='published' AND p.published_at>=?)").bind(now.toISOString().slice(0, 10)).first();
+    if (!n) return;
+  }
   await fetch("https://api.github.com/repos/suncal/autoblog/actions/workflows/cycle.yml/dispatches", {
     method: "POST", headers: { authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "autoblog-worker", "content-type": "application/json" },
     body: JSON.stringify({ ref: "main" }) });
