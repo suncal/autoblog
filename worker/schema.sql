@@ -57,3 +57,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS social_queue_post_pf ON social_queue(post_id, 
 CREATE INDEX IF NOT EXISTS social_queue_status ON social_queue(status, platform);
 -- Accounts connected from /admin/social; data and pending are AES-GCM encrypted (accounts.js).
 CREATE TABLE IF NOT EXISTS social_accounts (site TEXT NOT NULL, platform TEXT NOT NULL, data TEXT DEFAULT '', account TEXT DEFAULT '', expires_at TEXT DEFAULT '', connected_at TEXT, pending TEXT DEFAULT '', PRIMARY KEY(site, platform));
+
+-- Signup tracking and double opt-in
+ALTER TABLE subscribers ADD COLUMN source TEXT;
+ALTER TABLE subscribers ADD COLUMN source_post INTEGER;
+ALTER TABLE subscribers ADD COLUMN topic TEXT;
+ALTER TABLE subscribers ADD COLUMN confirmed_at TEXT;
+ALTER TABLE subscribers ADD COLUMN confirm_sent_at TEXT;

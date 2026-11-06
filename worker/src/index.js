@@ -6,6 +6,7 @@ import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, M
 import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
+import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, confirmEmail } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -241,7 +242,7 @@ async function topicPage(req, env, s, base, slug) {
   const e = (await topicMap(env, s)).get(slug);
   if (!e) return null;
   const desc = `Every ${s.name} News story about ${e.name}, newest first, each sourced from at least three independent publishers.`;
-  const body = `${header(s, base)}<main class="idx desk" id="main"><nav class="crumb" aria-label="Breadcrumb"><a href="${esc(base)}/">News</a> › <span>Topics</span></nav><span class="eyebrow">Topic</span><h1>${esc(e.name)}</h1><p class="dek">${esc(desc)}</p>${storyList(req, s, base, e.rows.slice(0, 60), e.name)}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}`;
+  const body = `${header(s, base)}<main class="idx desk" id="main"><nav class="crumb" aria-label="Breadcrumb"><a href="${esc(base)}/">News</a> › <span>Topics</span></nav><span class="eyebrow">Topic</span><h1>${esc(e.name)}</h1><p class="dek">${esc(desc)}</p>${storyList(req, s, base, e.rows.slice(0, 60), e.name)}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section", topic: e.name })}</main>${footer(s, base)}`;
   return { name: e.name, desc, body, rows: e.rows, thin: e.rows.length < TOPIC_MIN };
 }
 const editorLd = (s, base) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "ProfilePage", url: `${base}/editor`, mainEntity: { "@type": "Person", name: s.editor, url: `${base}/editor`, description: `Pen name of the independent editor who runs ${s.name} News.`, jobTitle: "Editor", knowsAbout: s.beat, worksFor: { "@type": "NewsMediaOrganization", name: s.name, url: `https://${s.domain}/` } } }).replace(/</g, "\\u003c")}</script>`;
@@ -378,7 +379,7 @@ async function coinPage(req, env, s, base, c) {
   const dek = `${name} (${sym}) news from ${s.name}: every story that names ${name}, with sources on each one.`;
   const list = storyList(req, s, base, rows, name);
   const head = collectionLd(s, base, `${base}/${slug}`, `${name} news`, dek, rows);
-  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
+  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
 
 async function stockPage(req, env, s, base, c) {
@@ -387,7 +388,7 @@ async function stockPage(req, env, s, base, c) {
   const dek = `${name} (${sym}) stock news from ${s.name}: every story that names ${name}, with sources on each one.`;
   const list = storyList(req, s, base, rows, name);
   const head = collectionLd(s, base, `${base}/${slug}`, `${name} stock news`, dek, rows);
-  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Company</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>—</em><i>—</i><svg class="spk" viewBox="0 0 80 24" aria-hidden="true"></svg><small data-at>Delayed quote · Yahoo Finance</small></div><p class="dek">News coverage of ${esc(name)} from ${esc(s.name)}. We report the news; we don't rate stocks or tell anyone to buy or sell.</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
+  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Company</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>—</em><i>—</i><svg class="spk" viewBox="0 0 80 24" aria-hidden="true"></svg><small data-at>Delayed quote · Yahoo Finance</small></div><p class="dek">News coverage of ${esc(name)} from ${esc(s.name)}. We report the news; we don't rate stocks or tell anyone to buy or sell.</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
 
 async function deskPage(req, env, s, base, name) {
@@ -395,7 +396,7 @@ async function deskPage(req, env, s, base, name) {
   const dek = (DESK_DEK[s.id] || {})[name] || `The latest ${name} stories from ${s.name} News.`;
   const list = storyList(req, s, base, rows, name);
   const head = collectionLd(s, base, `${base}/${deskSlug(name)}`, `${name} news`, dek, rows);
-  return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}` };
+  return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
 function aboutPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
@@ -414,7 +415,7 @@ function privacyPage(s, base) {
   return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Legal</span><h1>Privacy policy</h1><p class="dek">What ${esc(s.name)} News collects, why, and what we never do with it.</p>
 <div class="method"><p><b>No ad or tracking cookies.</b> This site sets no cookies for advertising and runs no third-party ad networks.</p>
 <p><b>Reading statistics.</b> Our own first-party counter keeps a random visitor ID in your browser's local storage and a random visit ID in session storage. With each page view it records the page, the referring page, your browser language, screen width, any campaign tags in the link and time on page. Our host, Cloudflare, tells us the approximate location of the request (country, region, city and time zone), the network it came from, and the device, browser and operating system. We use this only to see which stories people read. We don't sell it or share it.</p>
-<p><b>The Daily Brief.</b> If you subscribe we store your email address and use it only to send the Brief. We never share it.</p>
+<p><b>The Daily Brief.</b> If you subscribe we store your email address, the page or form you signed up from and any topic you choose. We use them only to send the Brief and to see which pages bring readers. We never share them.</p>
 <p><b>Messages you send us.</b> If you use the submit-an-article or advertising form we store your name, email, company, link and message so the editor can reply. We use them for nothing else.</p>
 <p><b>Other services.</b> Fonts load from Google Fonts, which receives your IP address when it serves them. Links to source articles take you to other publishers, whose own policies apply.</p>
 <p><b>Your choices.</b> To have your subscriber address, form message or reading data deleted, email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. Clearing your browser's site data removes the visitor ID.</p></div>
@@ -502,7 +503,14 @@ function contributePage(s, base, kind, msg = "", format = "") {
 <p class="nl-fine">Guest articles go through the same sourcing and fact checks as our own stories. Sponsored placements are always labeled as ads. We use your details only to reply.</p></form></main>${footer(s, base)}`;
 }
 const NL_FINE = "Free. We use your address only for the Brief and never share it.";
-const subForm = (s, btn = "Subscribe") => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">${esc(btn)}</button></form>`;
+const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">${esc(btn)}</button></form>`;
+const deskNames = (s) => (DESKS[s.id] || []).map(([n]) => n);
+const offerLine = (s, m) => m.url ? `Get ${m.pitch}, plus the day's ${s.beat || "news"} in five minutes.` : `The guide covers ${m.pitch}. You also get the day's ${s.beat || "news"} in five minutes, with sources on every story.`;
+const SP_JS = `(function(){var K="sp_off",e=document.getElementById("sp");if(!e)return;function g(){try{return +localStorage.getItem(K)||0}catch(x){return 0}}function o(){try{localStorage.setItem(K,Date.now()+12096e5)}catch(x){}}if(g()>Date.now())return;function c(){var d=document.documentElement,m=d.scrollHeight-innerHeight;if(m>0&&scrollY/m>.55){e.hidden=false;removeEventListener("scroll",c)}}addEventListener("scroll",c,{passive:true});e.querySelector(".sp-x").onclick=function(){o();e.hidden=true};e.querySelector("form").addEventListener("submit",o)})();`;
+const scrollPrompt = (s, base, postId, desk) => {
+  const m = magnetFor(s, base);
+  return `<aside class="sp" id="sp" hidden aria-label="Newsletter signup"><button type="button" class="sp-x" aria-label="Dismiss">×</button><b>${esc(m ? `Free: ${m.title}` : `Get the ${s.name} Brief`)}</b><p>${esc(m ? `Plus the day's ${s.beat || "news"}, with sources on every story.` : `The day's ${s.beat || "news"}, with sources on every story.`)}</p>${subForm(s, "Send it", { form: "scroll", post: postId, topic: desk })}</aside><script>${SP_JS}</script>`;
+};
 function footer(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`;
   const aff = s.id === "cb" ? " Partner links are labeled and never shape coverage." : "";
@@ -515,7 +523,7 @@ function cdFooter(s, base, mail) {
   return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 // Newsletter card; the preview shows real recent headlines, nothing invented.
-const nlForm = (s, id, h, p, heads = []) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
+const nlForm = (s, id, h, p, heads = [], o = {}) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s, "Subscribe", o)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
 
 // Blue Nile affiliate deep link — same params and shape slugs as caratbase/assets/partners.js
 const BN_AFF = "a_aid=o3pbbkxavl0np&utm_source=pap&utm_medium=affiliates";
@@ -580,7 +588,7 @@ function renderArticle(req, s, post, related, opts = {}) {
     if (i === 0 && d.pull) h += `<blockquote class="pq">${esc(String(d.pull).replace(/\s*\[\d+\]/g, ""))}</blockquote>`;
     if (i === 3 && s.id === "cb") h += blueNileBox(d);
     if (i === 1) h += s.id === "bp" ? bpOfferBox(s) : `<aside class="cta-card"><div><b>${esc(s.cta_h)}</b><p>${esc(s.cta_p)}</p></div><a class="btn" href="${esc(s.cta_url)}">${esc(s.cta_text)}</a></aside>`;
-    if (i === 2) h += nlForm(s, "", "The stories that matter, in one email", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`);
+    if (i === Math.min(2, sections.length - 1)) { const m = magnetFor(s, base); h += nlForm(s, "", m ? `Free: ${m.title}` : "The stories that matter, in one email", m ? offerLine(s, m) : `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, [], { form: "article", post: post.id, topic: desk }); }
     return h;
   }).join("");
   const words = JSON.stringify(sections).split(/\s+/).length;
@@ -620,12 +628,12 @@ ${topicLinks(base, opts.topics || [])}
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 <div class="srcs"><b>Sources</b><ol>${src}</ol></div>
 <div class="author">${s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
-${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, related.map((r) => r.title))}
+${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, related.map((r) => r.title), { form: "article", post: post.id, topic: desk })}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${sideAd(s, "mini")}</nav></aside></main>
 ${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
 <div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(promo(s).p || s.cta_p)}</p></div><div class="band-b"><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a>${s.id === "bp" && BP_OFFER.book_url ? `<a class="btn inv ghost" href="${esc(BP_OFFER.book_url)}" rel="noopener">Book a call</a>` : ""}</div></div></div>
-${footer(s, base)}`;
+${footer(s, base)}${opts.prompt ? scrollPrompt(s, base, post.id, desk) : ""}`;
   return shell({ s, title: `${post.title} | ${s.name}`, desc: d.meta_description || post.dek, canonical: url, body: html, head, noindex: opts.noindex ?? !indexable(s) });
 }
 
@@ -668,7 +676,7 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const left = `<aside class="cd-left">${sm ? `<a class="cd-sm" href="${lnk(sm)}">${img(sm, 400, 225)}<b>${esc(sm.title)}</b></a>` : ""}<div class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time>${brk(r.published_at)}<b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</div></aside>`;
     const center = lead && `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span>${brk(lead.published_at)}<h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div>${brk(r.published_at)}<b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
     const sideTop = s.id === "cr" ? `<section class="mo" id="mo" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coingecko.com/en/global-charts" rel="noopener" target="_blank">CoinGecko</a>. Updated hourly.</p></section><script>${MO_JS}</script>` : s.id === "ld" ? snapBox() : s.id === "ps" ? await ratesBox(req) : "";
-    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}${sideAd(s, "mini")}</aside></section>` : "";
+    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}${sideAd(s, "mini")}</aside></section>` : "";
     const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick"><a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a></h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
     const coins = [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["BNB", "BNB"], ["DOGE", "Dogecoin"]];
     const exp = (extra = "") => DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}${extra}<a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : "";
@@ -679,9 +687,9 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const railCr = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${coins.map(([c, n]) => `<li data-s="${c}"><a href="${esc(base)}/${n.toLowerCase()}"><b>${c}</b><small>${n}</small><em>$—</em><i>—</i></a></li>`).join("")}</ul><p class="muted">Live prices from Coinbase and CoinGecko.</p></section>${sideAd(s, "tall")}${DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}<h2 class="kick">Coins</h2><p class="cd-cn">${COINS.slice(0, 8).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p><a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : ""}</aside>`;
     const rail = s.id === "ld" ? railLd : s.id === "ps" ? railPs : railCr;
     const h1 = `<h1 class="cd-h1">${esc(s.name)} News${page > 1 ? ` <span class="muted">· page ${page}</span>` : ""}</h1>`;
-    cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${docGrid(s)}${rowsHtml}<div class="cd-riv"><div>${list || more ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div></div>${list || more ? rail : ""}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`)}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
+    cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${docGrid(s)}${rowsHtml}<div class="cd-riv"><div>${list || more ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div></div>${list || more ? rail : ""}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
   }
-  const body = cd ? cdBody : `${header(s, base)}<div class="home-w"><main class="idx home" id="main">${intro}${frontHtml}${front.length ? nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, front.map((r) => r.title)) : ""}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`)}</main><div class="home-ad">${sideAd(s, "tall")}</div></div>${footer(s, base)}<script>${FEED_JS}</script>`;
+  const body = cd ? cdBody : `${header(s, base)}<div class="home-w"><main class="idx home" id="main">${intro}${frontHtml}${front.length ? nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, front.map((r) => r.title), { form: "home" }) : ""}${list ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div>${front.length ? "" : nlForm(s, "", "Start your day already briefed", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}</main><div class="home-ad">${sideAd(s, "tall")}</div></div>${footer(s, base)}<script>${FEED_JS}</script>`;
   return shell({ s, title: `${s.name} News: ${s.beat}${page > 1 ? ` (page ${page})` : ""}`, desc: `Daily ${s.beat} news from the ${s.name} newsroom, with sources on every story.`, canonical: pageUrl(page), body, noindex: !indexable(s),
     head: `<link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml">${page > 1 ? `<link rel="prev" href="${esc(pageUrl(page - 1))}">` : ""}${more ? `<link rel="next" href="${esc(pageUrl(page + 1))}">` : ""}` });
 }
@@ -1329,20 +1337,22 @@ async function adminSubscribers(req, env) {
   const site = new URL(req.url).searchParams.get("site") || "";
   const sites = await allSites(env);
   const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
-  const agg = Object.fromEntries((await qa(env, "SELECT site, SUM(COALESCE(status,'active')='active') a, SUM(status='unsubscribed') u, SUM(created_at>?) w, MAX(created_at) last FROM subscribers GROUP BY site", dayISO(6))).map((r) => [r.site, r]));
-  const rows = await qa(env, `SELECT rowid id, site, email, created_at, COALESCE(status,'active') status FROM subscribers${site ? " WHERE site=?" : ""} ORDER BY created_at DESC LIMIT 300`, ...(site ? [site] : []));
-  const tiles = sites.map((s) => { const a = agg[s.id] || {}; return `<a class="stat" href="/admin/subscribers?site=${esc(s.id)}"${site === s.id ? ' aria-current="page"' : ""}><span class="k"><i class="dot" style="background:${esc(s.accent)}"></i>${esc(s.name)}</span><span class="v">${fmtN(a.a)}</span><span class="s">+${fmtN(a.w)} this week${a.u ? ` · ${fmtN(a.u)} unsubscribed` : ""}</span></a>`; }).join("");
-  const tr = rows.map((r) => `<tr><td>${esc(r.email)}</td><td><i class="dot" style="background:${esc(byId[r.site]?.accent || "#888")}"></i> ${esc(byId[r.site]?.name || r.site)}</td><td><span class="tag ${r.status === "active" ? "ok" : "bad"}">${esc(r.status)}</span></td><td class="small">${esc(fmtET(r.created_at))}</td></tr>`).join("");
+  const agg = Object.fromEntries((await qa(env, "SELECT site, SUM(COALESCE(status,'active')='active') a, SUM(status='unsubscribed') u, SUM(status='pending') p, SUM(created_at>? AND COALESCE(status,'active')='active') w, MAX(created_at) last FROM subscribers GROUP BY site", dayISO(6))).map((r) => [r.site, r]));
+  const rows = await qa(env, `SELECT x.rowid id, x.site, x.email, x.created_at, COALESCE(x.status,'active') status, x.source, x.topic, p.title post_title FROM subscribers x LEFT JOIN posts p ON p.id=x.source_post${site ? " WHERE x.site=?" : ""} ORDER BY x.created_at DESC LIMIT 300`, ...(site ? [site] : []));
+  const top = await qa(env, `SELECT x.site, COALESCE(x.source,'unknown') source, p.title post_title, COUNT(*) n FROM subscribers x LEFT JOIN posts p ON p.id=x.source_post WHERE COALESCE(x.status,'active')='active'${site ? " AND x.site=?" : ""} GROUP BY x.site, x.source, x.source_post ORDER BY n DESC LIMIT 10`, ...(site ? [site] : []));
+  const tiles = sites.map((s) => { const a = agg[s.id] || {}; return `<a class="stat" href="/admin/subscribers?site=${esc(s.id)}"${site === s.id ? ' aria-current="page"' : ""}><span class="k"><i class="dot" style="background:${esc(s.accent)}"></i>${esc(s.name)}</span><span class="v">${fmtN(a.a)}</span><span class="s">+${fmtN(a.w)} this week${a.p ? ` · ${fmtN(a.p)} awaiting confirmation` : ""}${a.u ? ` · ${fmtN(a.u)} unsubscribed` : ""}</span></a>`; }).join("");
+  const tr = rows.map((r) => `<tr><td>${esc(r.email)}</td><td><i class="dot" style="background:${esc(byId[r.site]?.accent || "#888")}"></i> ${esc(byId[r.site]?.name || r.site)}</td><td><span class="tag ${r.status === "active" ? "ok" : r.status === "pending" ? "" : "bad"}">${esc(r.status)}</span></td><td class="small">${esc(r.source || "")}</td><td class="small">${esc(r.post_title || "")}</td><td class="small">${esc(r.topic || "")}</td><td class="small">${esc(fmtET(r.created_at))}</td></tr>`).join("");
+  const topTr = top.map((r) => `<tr><td>${esc(byId[r.site]?.name || r.site)}</td><td class="small">${esc(r.source)}</td><td class="small">${esc(r.post_title || "")}</td><td>${fmtN(r.n)}</td></tr>`).join("");
   return adminShell(env, "/admin/subscribers", "Subscribers", "Every newsletter signup from every site, stored in one database.",
     `<section class="stats">${tiles}</section><section class="card"><div class="card-h"><h2>${site ? esc(byId[site]?.name || site) : "All sites"}</h2><div class="acts">${site ? '<a class="b sec sm" href="/admin/subscribers">All sites</a>' : ""}<a class="b sec sm" href="/admin/subscribers.csv${site ? `?site=${esc(site)}` : ""}">Export CSV</a></div></div>
-${tr ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Email</th><th>Site</th><th>Status</th><th>Joined</th></tr></thead><tbody>${tr}</tbody></table></div>` : '<p class="empty"><b>No subscribers yet.</b>Signups from every site\'s newsletter box land here.</p>'}</section>`);
+${tr ? `<div class="tscroll"><table class="tbl"><thead><tr><th>Email</th><th>Site</th><th>Status</th><th>Form</th><th>Article</th><th>Topic</th><th>Joined</th></tr></thead><tbody>${tr}</tbody></table></div>` : '<p class="empty"><b>No subscribers yet.</b>Signups from every site\'s newsletter box land here.</p>'}</section>${topTr ? `<section class="card"><div class="card-h"><h2>Top signup sources</h2></div><div class="tscroll"><table class="tbl"><thead><tr><th>Site</th><th>Form</th><th>Article</th><th>Confirmed</th></tr></thead><tbody>${topTr}</tbody></table></div></section>` : ""}`);
 }
 
 async function subscribersCsv(req, env) {
   const site = new URL(req.url).searchParams.get("site") || "";
-  const rows = await qa(env, `SELECT site, email, created_at, COALESCE(status,'active') status FROM subscribers${site ? " WHERE site=?" : ""} ORDER BY site, created_at`, ...(site ? [site] : []));
+  const rows = await qa(env, `SELECT x.site, x.email, x.created_at, COALESCE(x.status,'active') status, x.source, p.title post_title, x.topic, x.confirmed_at FROM subscribers x LEFT JOIN posts p ON p.id=x.source_post${site ? " WHERE x.site=?" : ""} ORDER BY x.site, x.created_at`, ...(site ? [site] : []));
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return new Response(["site,email,created_at,status", ...rows.map((r) => [r.site, r.email, r.created_at, r.status].map(cell).join(","))].join("\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="subscribers${site ? "-" + site : ""}.csv"` } });
+  return new Response(["site,email,created_at,status,source,article,topic,confirmed_at", ...rows.map((r) => [r.site, r.email, r.created_at, r.status, r.source, r.post_title, r.topic, r.confirmed_at].map(cell).join(","))].join("\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="subscribers${site ? "-" + site : ""}.csv"` } });
 }
 
 async function adminInquiries(env) {
@@ -1512,6 +1522,8 @@ async function rankCheck(env) {
 // ---------- email ----------
 const unsubToken = async (env, id) => (await hmac(env, `unsub|${id}`)).slice(0, 32);
 const unsubUrl = async (env, id) => `${WORKER_ORIGIN}/unsubscribe?u=${id}&t=${await unsubToken(env, id)}`;
+const confirmToken = async (env, id) => (await hmac(env, `confirm|${id}`)).slice(0, 32);
+const optinToken = async (env, id, to) => (await hmac(env, `optin|${id}|${to}`)).slice(0, 32);
 
 async function emailPosts(env, ids) {
   if (!ids.length) return [];
@@ -1521,7 +1533,7 @@ async function emailPosts(env, ids) {
 
 const noCite = (t) => String(t).replace(/\s*\[\d{1,2}\]/g, "");
 
-function emailHtml(s, kind, posts, unsub = "#") {
+function emailHtml(s, kind, posts, unsub = "#", extras = {}) {
   const base = pubBase(s), ac = s.accent || "#1d5bd6";
   const date = fmtET(now(), { dateStyle: "full" }).replace(" ET", "");
   const F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
@@ -1548,9 +1560,11 @@ ${more}</td></tr>`;
 <p style="${F};font-size:15px;line-height:1.55;color:#444;margin:6px 0 0">${esc(noCite(p.dek || ""))}</p>${more}</td>${th}</tr></table></td></tr>`;
   };
   const toc = posts.length > 2 ? `<tr><td style="padding:0 0 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f7f5;border-radius:8px"><tr><td style="padding:14px 16px"><p style="${F};font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#666;margin:0 0 8px">In today's brief</p>${posts.map((p) => `<p style="${F};font-size:14px;line-height:1.45;margin:0 0 5px"><a href="${esc(base)}/${esc(p.slug)}" style="color:#111;text-decoration:none">• ${esc(p.title)}</a></p>`).join("")}</td></tr></table></td></tr>` : "";
+  const magnet = extras.magnet ? `<p style="${F};font-size:16px;line-height:1.6;color:#333;margin:16px 0 0"><b>Your free guide:</b> <a href="${esc(extras.magnet.url)}" style="color:${esc(ac)};font-weight:700">${esc(extras.magnet.title)}</a></p>` : "";
+  const cross = (extras.cross || []).length ? `<tr><td style="padding:12px 20px 20px"><p style="${F};font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:0 0 8px">You may also like</p>${extras.cross.map((c) => `<p style="${F};font-size:15px;line-height:1.6;color:#333;margin:0 0 8px"><b>${esc(c.name)}</b> covers ${esc(c.beat)}. <a href="${esc(c.url)}" style="color:${esc(ac)};font-weight:700">Add this Brief</a></p>`).join("")}</td></tr>` : "";
   const intro = kind === "welcome"
     ? `<tr><td style="padding:0 0 24px"><p style="${SF};font-size:28px;line-height:1.2;font-weight:700;color:#111;margin:0">Welcome to the ${esc(s.name)} Brief.</p>
-<p style="${F};font-size:16px;line-height:1.6;color:#333;margin:12px 0 0">Thanks for signing up. You'll get the stories that matter on ${esc(s.beat)}, each one checked against at least three independent sources and reviewed by an editor before it goes out.</p>
+<p style="${F};font-size:16px;line-height:1.6;color:#333;margin:12px 0 0">Thanks for signing up. You'll get the stories that matter on ${esc(s.beat)}, each one checked against at least three independent sources and reviewed by an editor before it goes out.</p>${magnet}
 ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:24px 0 0">Catch up on the latest</p>` : ""}</td></tr>`
     : `<tr><td style="padding:0 0 20px"><p style="${F};font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${esc(ac)};margin:0">${posts.length > 1 ? `${posts.length} stories today` : "Today's story"}</p></td></tr>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(s.name)} Brief</title></head>
@@ -1558,10 +1572,58 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f3f1"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
-<tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${toc}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>
+<tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${toc}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>${cross}
 <tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(s.name)}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
 <p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
 </table></td></tr></table></body></html>`;
+}
+
+const CONFIRM_CAP = 60; // per site, per hour
+const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
+const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND confirm_sent_at>?", s.id, hourAgo()))?.n || 0) >= CONFIRM_CAP;
+
+async function sendConfirm(env, s, row) {
+  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`);
+  await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
+  await env.DB.prepare("UPDATE subscribers SET confirm_sent_at=? WHERE rowid=?").bind(now(), row.id).run();
+}
+
+async function startSignup(env, s, email, { source, post, topic }) {
+  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status, confirm_sent_at FROM subscribers WHERE site=? AND email=?", s.id, email);
+  if (row?.status === "active" || row?.confirm_sent_at > hourAgo()) return;
+  let id = row?.id;
+  if (row) {
+    await env.DB.prepare("UPDATE subscribers SET status='pending', source=?, source_post=?, topic=COALESCE(?,topic), confirm_sent_at=NULL WHERE rowid=?").bind(source, post, topic, id).run();
+  } else {
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic) VALUES (?,?,?,'pending',?,?,?)").bind(s.id, email, now(), source, post, topic).run();
+    if (!ins.meta?.changes) return;
+    id = ins.meta.last_row_id;
+  }
+  if (senderReady(env, s) && !(await confirmCapped(env, s))) await sendConfirm(env, s, { id, email });
+}
+
+// Confirmation mail that a cap or a send failure held back.
+async function sendPendingConfirms(env) {
+  const since = new Date(Date.now() - 2 * 864e5).toISOString();
+  for (const s of await allSites(env)) {
+    if (!senderReady(env, s)) continue;
+    const rows = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", s.id, since);
+    for (const r of rows) {
+      if (await confirmCapped(env, s)) break;
+      await sendConfirm(env, s, r).catch(() => {});
+    }
+  }
+}
+
+async function welcomeExtras(env, s, r) {
+  const base = pubBase(s), cross = [];
+  for (const to of CROSS[s.id] || []) {
+    const t = await getSite(env, to);
+    if (!t || !senderReady(env, t)) continue;
+    if (await q1(env, "SELECT 1 x FROM subscribers WHERE site=? AND email=? AND COALESCE(status,'active')<>'pending'", to, r.email)) continue;
+    cross.push({ name: t.name, beat: t.beat, url: `${base}/optin?u=${r.id}&to=${encodeURIComponent(to)}&t=${await optinToken(env, r.id, to)}` });
+  }
+  return { magnet: magnetFor(s, base), cross };
 }
 
 async function queueWelcome(env, s, email) {
@@ -1588,11 +1650,13 @@ const senderReady = (env, s) => !!(env.EMAIL && s.from_email && s.postal_address
 // Daily brief goes out at 21:00 UTC (5pm ET); welcomes go out the moment someone subscribes.
 const BRIEF_HOUR_UTC = 21;
 
-function emailText(s, kind, posts, unsub) {
+function emailText(s, kind, posts, unsub, extras = {}) {
   const base = pubBase(s);
   const head = kind === "welcome" ? `Welcome to the ${s.name} Brief. Here are the latest stories.` : `${s.name} Brief`;
   const body = posts.map((p) => `${noCite(p.title)}\n${p.dek ? noCite(p.dek) + "\n" : ""}${base}/${p.slug}`).join("\n\n");
-  return `${head}\n\n${body}\n\n--\n${s.name}: ${base}/\nUnsubscribe: ${unsub}\n${s.postal_address || ""}\n`;
+  const guide = extras.magnet ? `Your free guide: ${extras.magnet.title}\n${extras.magnet.url}\n\n` : "";
+  const more = (extras.cross || []).length ? `\n\nYou may also like\n${extras.cross.map((c) => `${c.name} covers ${c.beat}. Add this Brief: ${c.url}`).join("\n")}` : "";
+  return `${head}\n\n${guide}${body}${more}\n\n--\n${s.name}: ${base}/\nUnsubscribe: ${unsub}\n${s.postal_address || ""}\n`;
 }
 
 async function sendCampaign(env, c) {
@@ -1611,7 +1675,8 @@ async function sendCampaign(env, c) {
   for (const r of subs) {
     const u = await unsubUrl(env, r.id);
     try {
-      await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: r.email, subject: c.subject, html: emailHtml(s, c.kind, posts, u), text: emailText(s, c.kind, posts, u),
+      const x = c.kind === "welcome" ? await welcomeExtras(env, s, r) : {};
+        await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: r.email, subject: c.subject, html: emailHtml(s, c.kind, posts, u, x), text: emailText(s, c.kind, posts, u, x),
         headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
       sent++;
     } catch (e) { err = String(e?.message || e).slice(0, 200); }
@@ -1722,19 +1787,59 @@ async function adminEmail(req, env, id, msg = "") {
 <section class="card"><div class="card-h"><h2>Preview</h2><span class="small muted">${posts.length} ${posts.length === 1 ? "story" : "stories"}</span></div><iframe class="mailpv" title="Email preview" sandbox="" srcdoc="${esc(emailHtml(s, c.kind, posts))}"></iframe></section>`, "", acts);
 }
 
+const notice = (s, h, p, form = "") => new Response(shell({ s: s || { accent: "#1d5bd6", accent_d: "#7aa7ff" }, title: h, noindex: true, body: `<main id="main" style="max-width:560px;margin:12vh auto;padding:0 16px;font-family:'Public Sans',sans-serif"><h1 style="font-family:'Source Serif 4',serif">${esc(h)}</h1><p>${p}</p>${form}</main>` }), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" } });
+
+async function confirmPage(req, env, ctx) {
+  const url = new URL(req.url);
+  const id = Number(url.searchParams.get("u")), t = url.searchParams.get("t") || "";
+  const row = id && safeEq(t, await confirmToken(env, id)) ? await q1(env, "SELECT rowid id, site, email, topic, COALESCE(status,'active') status FROM subscribers WHERE rowid=?", id) : null;
+  if (!row || row.status === "unsubscribed") return notice(null, "Link not valid", "This confirmation link is incomplete or no longer active. You can sign up again from any article.");
+  const s = await getSite(env, row.site);
+  const m = magnetFor(s, pubBase(s));
+  const guide = m ? `<p><a class="btn" href="${esc(m.url)}">Get ${esc(m.title)}</a></p>` : "";
+  const home = `<p><a href="${esc(pubBase(s))}/">Back to ${esc(s.name)}</a></p>`;
+  if (row.status === "active") return notice(s, "You're already confirmed", `${esc(row.email)} is on the ${esc(s.name)} list.`, guide + home);
+  if (req.method === "POST") {
+    const f = await req.formData();
+    const ok = await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=?, topic=? WHERE rowid=? AND status='pending'").bind(now(), cleanTopic(f.get("topic"), deskNames(s)), id).run();
+    if (ok.meta?.changes) ctx.waitUntil(queueWelcome(env, s, row.email).catch(() => {}));
+    return notice(s, "You're in.", `${esc(row.email)} is confirmed. Your welcome email is on its way.`, guide + home);
+  }
+  const opts = deskNames(s).map((n) => `<option${n === row.topic ? " selected" : ""}>${esc(n)}</option>`).join("");
+  const pick = opts ? `<p><label>What interests you most?<br><select name="topic"><option value="">Everything</option>${opts}</select></label></p>` : "";
+  return notice(s, `Confirm your ${s.name} signup`, `One click and ${esc(row.email)} is on the list.`, `<form method="post">${pick}<button class="btn">Confirm my subscription</button></form>`);
+}
+
+async function optinPage(req, env, ctx) {
+  const url = new URL(req.url);
+  const id = Number(url.searchParams.get("u")), to = String(url.searchParams.get("to") || ""), t = url.searchParams.get("t") || "";
+  const src = id && safeEq(t, await optinToken(env, id, to)) ? await q1(env, "SELECT rowid id, site, email, COALESCE(status,'active') status FROM subscribers WHERE rowid=?", id) : null;
+  const s = src?.status === "active" && CROSS[src.site]?.includes(to) ? await getSite(env, to) : null;
+  if (!s) return notice(null, "Link not valid", "This link is incomplete or no longer active.");
+  const home = `<p><a href="${esc(pubBase(s))}/">Visit ${esc(s.name)}</a></p>`;
+  const cur = await q1(env, "SELECT rowid id, COALESCE(status,'active') status FROM subscribers WHERE site=? AND email=?", to, src.email);
+  if (cur?.status === "active") return notice(s, "You're already on the list", `${esc(src.email)} already gets the ${esc(s.name)} Brief.`, home);
+  if (req.method === "POST") {
+    if (cur) await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=?, source=?, source_post=NULL WHERE rowid=?").bind(now(), `cross:${src.site}`, cur.id).run();
+    else await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, confirmed_at) VALUES (?,?,?,'active',?,?)").bind(to, src.email, now(), `cross:${src.site}`, now()).run();
+    ctx.waitUntil(queueWelcome(env, s, src.email).catch(() => {}));
+    return notice(s, "You're in.", `${esc(src.email)} will now get the ${esc(s.name)} Brief.`, home);
+  }
+  return notice(s, `Add the ${s.name} Brief?`, `${esc(s.name)} covers ${esc(s.beat)}. We'll send it to ${esc(src.email)}, and you can unsubscribe at any time.`, `<form method="post"><button class="btn">Add this Brief</button></form>`);
+}
+
 async function unsubscribePage(req, env) {
   const url = new URL(req.url);
   const id = Number(url.searchParams.get("u")), t = url.searchParams.get("t") || "";
   const row = id && safeEq(t, await unsubToken(env, id)) ? await q1(env, "SELECT rowid id, site, email, COALESCE(status,'active') status FROM subscribers WHERE rowid=?", id) : null;
-  const page = (s, h, p, form = "") => new Response(shell({ s: s || { accent: "#1d5bd6", accent_d: "#7aa7ff" }, title: h, noindex: true, body: `<main id="main" style="max-width:560px;margin:12vh auto;padding:0 16px;font-family:'Public Sans',sans-serif"><h1 style="font-family:'Source Serif 4',serif">${esc(h)}</h1><p>${p}</p>${form}</main>` }), { headers: { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" } });
-  if (!row) return page(null, "Link not valid", "This unsubscribe link is incomplete or expired. Reply to any email and we'll remove you by hand.");
+  if (!row) return notice(null, "Link not valid", "This unsubscribe link is incomplete or expired. Reply to any email and we'll remove you by hand.");
   const s = await getSite(env, row.site);
   if (req.method === "POST") {
     await env.DB.prepare("UPDATE subscribers SET status='unsubscribed' WHERE rowid=?").bind(id).run();
-    return page(s, "You're unsubscribed", `${esc(row.email)} will no longer receive the ${esc(s?.name || "")} Brief.`);
+    return notice(s, "You're unsubscribed", `${esc(row.email)} will no longer receive the ${esc(s?.name || "")} Brief.`);
   }
-  if (row.status !== "active") return page(s, "Already unsubscribed", `${esc(row.email)} is not on the ${esc(s?.name || "")} list.`);
-  return page(s, `Unsubscribe from the ${s?.name || ""} Brief?`, `We'll stop sending to ${esc(row.email)}.`, `<form method="post"><button class="btn">Unsubscribe</button></form>`);
+  if (row.status === "unsubscribed") return notice(s, "Already unsubscribed", `${esc(row.email)} is not on the ${esc(s?.name || "")} list.`);
+  return notice(s, `Unsubscribe from the ${s?.name || ""} Brief?`, `We'll stop sending to ${esc(row.email)}.`, `<form method="post"><button class="btn">Unsubscribe</button></form>`);
 }
 
 // ---------- router ----------
@@ -1748,6 +1853,7 @@ async function handle(req, env, ctx) {
   // first-party page-view beacon (any host) and one-click unsubscribe (public)
   if (m === "POST" && /\/hit$/.test(p)) return recordHit(req, env);
   if (p === "/unsubscribe" || p.endsWith("/unsubscribe")) return unsubscribePage(req, env);
+  if (/\/(confirm|optin)$/.test(p) && url.searchParams.get("u")) return (p.endsWith("confirm") ? confirmPage : optinPage)(req, env, ctx);
 
   // Real domains (base_url like https://leapsdesk.com/news) map onto the internal /news/<id>/ routes.
   // Admin and the pipeline API answer on workers.dev only.
@@ -1990,10 +2096,9 @@ async function handle(req, env, ctx) {
     const email = String(f.get("email") || "").trim().toLowerCase();
     const s = await getSite(env, String(f.get("site") || ""));
     if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check your email address", body: `<main class="idx"><h1>That email address doesn't look right.</h1><p><a href="javascript:history.back()">Go back</a></p></main>`, noindex: true }), 400);
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status) VALUES (?,?,?,'active')").bind(s.id, email, now()).run();
-    if (ins.meta?.changes) ctx.waitUntil(queueWelcome(env, s, email).catch(() => {}));
+    if (!isBot(f.get("hp_field"))) ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)) }).catch(() => {}));
     const base = siteBase(req, s);
-    return html(shell({ s, title: "You're subscribed", noindex: true, body: `${header(s, base)}<main class="idx"><h1>You're on the list.</h1><p class="dek">The ${esc(s.name)} Daily Brief will reach ${esc(email)} once it launches.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
+    return html(shell({ s, title: "Check your email", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Check your email.</h1><p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
   }
   let mm = p.match(/^\/img\/(\d+)$/);
   if (mm) {
@@ -2029,6 +2134,11 @@ async function handle(req, env, ctx) {
       if (!tp) return html(shell({ s, title: "Topic not found", body: `${header(s, base)}<main class="idx"><h1>Topic not found</h1><p><a href="${esc(base)}/">See the latest news</a></p></main>`, noindex: true }), 404);
       return html(shell({ s, title: `${tp.name} news | ${s.name}`, desc: tp.desc, canonical: `${base}/topic/${tm[1]}`, head: collectionLd(s, base, `${base}/topic/${tm[1]}`, `${tp.name} news`, tp.desc, tp.rows), body: tp.body, noindex: !indexable(s) || tp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
+    if (rest === "guide") {
+      const base = siteBase(req, s), m = MAGNETS[s.id];
+      if (m?.url) return Response.redirect(m.url, 302);
+      if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    }
     const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const stk = s.id === "ld" && STK_CO.find((c) => c[2] === rest);
@@ -2058,7 +2168,7 @@ async function handle(req, env, ctx) {
     const next = await env.DB.prepare("SELECT slug,title FROM posts WHERE site=? AND status='published' AND published_at<? ORDER BY published_at DESC LIMIT 1").bind(s.id, post.published_at).first();
     const tmap = await topicMap(env, s), ptags = (() => { try { return JSON.parse(post.data).tags || []; } catch { return []; } })();
     const topics = [...new Set(ptags.map(tagSlug))].filter((k) => (tmap.get(k)?.rows.length || 0) >= TOPIC_MIN).map((k) => [k, tmap.get(k)]);
-    return html(renderArticle(req, s, post, related, { next, topics }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    return html(renderArticle(req, s, post, related, { next, topics, prompt: true }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
   }
   if (p === "/") {
     const sites = await allSites(env);
@@ -2080,7 +2190,7 @@ export default {
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
-    ctx.waitUntil(sendHeld(env, "welcome").then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(sendPendingConfirms(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };

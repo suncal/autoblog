@@ -33,3 +33,10 @@ ALTER TABLE sites ADD COLUMN social TEXT DEFAULT '';
 CREATE TABLE IF NOT EXISTS social_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT, post_id INTEGER, platform TEXT, status TEXT, text TEXT, url TEXT, image TEXT DEFAULT '', created_at TEXT, tried_at TEXT, posted_at TEXT, error TEXT DEFAULT '', attempts INTEGER DEFAULT 0, external_id TEXT DEFAULT '');
 CREATE UNIQUE INDEX IF NOT EXISTS social_queue_post_pf ON social_queue(post_id, platform);
 CREATE INDEX IF NOT EXISTS social_queue_status ON social_queue(status, platform);
+
+-- Signup tracking and double opt-in
+ALTER TABLE subscribers ADD COLUMN source TEXT;
+ALTER TABLE subscribers ADD COLUMN source_post INTEGER;
+ALTER TABLE subscribers ADD COLUMN topic TEXT;
+ALTER TABLE subscribers ADD COLUMN confirmed_at TEXT;
+ALTER TABLE subscribers ADD COLUMN confirm_sent_at TEXT;
