@@ -82,16 +82,26 @@ export function complianceIssue(site, text) {
 }
 export const isSponsored = (d) => !!(d?.sponsored || /^(sponsored|ad|advertisement|press release|partner)$/i.test(String(d?.label || "")));
 const clip = (s, n) => (s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1)).replace(/\s+\S*$/, "")}…`);
-// Headline + one-line dek + UTM link, fitted to the platform's limit (the URL is never cut).
-export function buildText(pf, post, url, sponsored) {
+// Bluesky's topic feeds pick posts up by hashtag: one site tag plus up to two topic tags from the story.
+const HASHTAGS = {
+  cr: { site: "crypto", topics: [[/\bbitcoin|\bbtc\b/i, "Bitcoin"], [/\bethereum|\bether\b|\beth\b/i, "Ethereum"], [/\bsolana\b|\bsol\b/i, "Solana"], [/\bxrp\b|\bripple\b/i, "XRP"], [/\bdefi\b/i, "DeFi"], [/\bstablecoins?\b|\busdt\b|\busdc\b|\btether\b/i, "Stablecoins"], [/\bnfts?\b/i, "NFT"], [/\bsec\b|\bregulat|\bcftc\b|\blawmakers?\b|\bcongress\b/i, "CryptoRegulation"], [/\betfs?\b/i, "ETF"]] },
+};
+export function hashtags(site, pf, text) {
+  const h = HASHTAGS[site];
+  if (!h || pf !== "bluesky") return [];
+  return [h.site, ...h.topics.filter(([re]) => re.test(text)).map(([, t]) => t).slice(0, 2)];
+}
+// Headline + one-line dek + hashtags + UTM link, fitted to the platform's limit (the URL is never cut).
+export function buildText(pf, post, url, sponsored, tags = []) {
   const lim = PLATFORMS[pf].max;
   const tag = sponsored ? (["x", "threads", "bluesky"].includes(pf) ? " #ad" : " #ad · Sponsored") : "";
   const urlLen = pf === "x" ? 23 : url.length; // X counts every link as 23 chars
   const title = String(post.title || "").trim(), dek = String(post.dek || "").split("\n")[0].trim();
-  const room = lim - urlLen - tag.length - 1;
+  const line = tags.length ? `\n${tags.map((t) => `#${t}`).join(" ")}` : "";
+  const room = lim - urlLen - tag.length - line.length - 1;
   let body = clip(title, room);
   if (dek && room - body.length - 1 > 20) body += `\n${clip(dek, room - body.length - 1)}`;
-  return `${body}${tag}\n${url}`;
+  return `${body}${tag}${line}\n${url}`;
 }
 
 // ---------- adapters: each takes (creds, post) and returns { id } or throws ----------
@@ -174,7 +184,11 @@ export const ADAPTERS = {
     const start = te.encode(p.text.slice(0, i)).length;
     const record = {
       $type: "app.bsky.feed.post", text: p.text, createdAt: new Date().toISOString(), langs: ["en"],
-      facets: i < 0 ? [] : [{ index: { byteStart: start, byteEnd: start + te.encode(p.url).length }, features: [{ $type: "app.bsky.richtext.facet#link", uri: p.url }] }],
+      facets: [...(i < 0 ? [] : [{ index: { byteStart: start, byteEnd: start + te.encode(p.url).length }, features: [{ $type: "app.bsky.richtext.facet#link", uri: p.url }] }]),
+        ...[...p.text.slice(0, i < 0 ? undefined : i).matchAll(/(^|\s)#([A-Za-z][A-Za-z0-9_]{0,63})/g)].map((m) => {
+          const b = te.encode(p.text.slice(0, m.index + m[1].length)).length;
+          return { index: { byteStart: b, byteEnd: b + te.encode(`#${m[2]}`).length }, features: [{ $type: "app.bsky.richtext.facet#tag", tag: m[2] }] };
+        })],
       embed: { $type: "app.bsky.embed.external", external: { uri: p.url, title: p.title.slice(0, 300), description: (p.dek || "").slice(0, 300), ...(thumb ? { thumb } : {}) } },
     };
     const r = await fetch(`${pds}/xrpc/com.atproto.repo.createRecord`, { method: "POST", headers: json(auth), body: JSON.stringify({ repo: sess.did, collection: "app.bsky.feed.post", record }) });
@@ -225,7 +239,7 @@ export async function enqueueSocial(env, s, post) {
     if (!isLive(env, cfg, pf)) continue;
     const url = utmUrl(`${base}/${post.slug}`, pf);
     const r = await env.DB.prepare("INSERT OR IGNORE INTO social_queue (site, post_id, platform, status, text, url, image, created_at, error) VALUES (?,?,?,?,?,?,?,?,?)")
-      .bind(s.id, post.id, pf, issue ? "held" : "queued", buildText(pf, post, url, isSponsored(d)), url, image, nowISO(), issue).run();
+      .bind(s.id, post.id, pf, issue ? "held" : "queued", buildText(pf, post, url, isSponsored(d), hashtags(s.id, pf, `${post.title || ""} ${post.dek || ""}`)), url, image, nowISO(), issue).run();
     n += r.meta?.changes || 0;
   }
   return n;
