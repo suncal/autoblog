@@ -7,6 +7,7 @@ import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
+import { crawlMarket, bloomData, bloomBody, bloomPromo } from "./bloom.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -194,7 +195,7 @@ function header(s, base) {
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 function cdHeader(s, base, day) {
   const b = esc(base);
-  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
+  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`], ["Market Bloom", `${b}/bloom`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
   return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
 }
@@ -677,7 +678,7 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const left = `<aside class="cd-left">${sm ? `<a class="cd-sm" href="${lnk(sm)}">${img(sm, 400, 225)}<b>${esc(sm.title)}</b></a>` : ""}<div class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time>${brk(r.published_at)}<b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</div></aside>`;
     const center = lead && `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span>${brk(lead.published_at)}<h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div>${brk(r.published_at)}<b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
     const sideTop = s.id === "cr" ? `<section class="mo" id="mo" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coingecko.com/en/global-charts" rel="noopener" target="_blank">CoinGecko</a>. Updated hourly.</p></section><script>${MO_JS}</script>` : s.id === "ld" ? snapBox() : s.id === "ps" ? await ratesBox(req) : "";
-    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}${sideAd(s, "mini")}</aside></section>` : "";
+    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${s.id === "cr" ? bloomPromo(esc, base) : ""}${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}${sideAd(s, "mini")}</aside></section>` : "";
     const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick"><a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a></h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
     const coins = [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["BNB", "BNB"], ["DOGE", "Dogecoin"]];
     const exp = (extra = "") => DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}${extra}<a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : "";
@@ -2161,6 +2162,17 @@ async function handle(req, env, ctx) {
       const rows = q ? await searchRows(env, s.id, q) : [];
       return html(shell({ s, title: q ? `${q} — search | ${s.name}` : `Search | ${s.name}`, desc: `Search ${s.name} News.`, noindex: true, body: `${header(s, base)}${searchBody({ esc, base, q, rows, when: (d) => fmtET(d) })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { "x-robots-tag": "noindex" });
     }
+    if (s.id === "cr" && rest === "bloom.json") {
+      const cache = caches.default, key = new Request(url.origin + url.pathname);
+      const hit = await cache.match(key); if (hit) return hit;
+      const res = new Response(JSON.stringify(await bloomData(env)), { headers: { "content-type": "application/json", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" } });
+      ctx?.waitUntil?.(cache.put(key, res.clone()));
+      return res;
+    }
+    if (s.id === "cr" && rest === "bloom") {
+      const base = siteBase(req, s);
+      return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinGecko lists, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
     if (s.id === "cr" && (rest === "prices" || rest === "convert" || rest === "learn")) {
       const base = siteBase(req, s), canonical = `${base}/${rest}`;
       const local = Object.fromEntries(COINS.map((c) => [c[0].toLowerCase(), c[2]]));
@@ -2226,6 +2238,7 @@ export default {
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
     ctx.waitUntil(activatePending(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(crawlMarket(env).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };
