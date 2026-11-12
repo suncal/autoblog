@@ -364,9 +364,22 @@ a.tk-l:hover{color:#f5dc96}
 .cd-riv{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:40px;align-items:start}
 .cd-rr{position:sticky;top:16px;margin-top:30px;display:flex;flex-direction:column;gap:22px}
 .cd-rr .kick{border-top:4px solid var(--s-ink);padding-top:12px;font-size:16px;margin:0 0 10px}
-.cd-mk ul{list-style:none;margin:0;padding:0}.cd-mk li{display:grid;grid-template-columns:52px minmax(0,1fr) auto 70px;align-items:baseline;gap:6px;padding:9px 0;border-bottom:1px solid var(--s-line);font:500 13px 'IBM Plex Mono',monospace;border-radius:3px;transition:background .6s}
-.cd-mk li b{font-weight:700}.cd-mk li small{font:13px 'Public Sans',sans-serif;color:var(--s-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cd-mk li em{font-style:normal;text-align:right}.cd-mk li i{font-style:normal;text-align:right;font-size:12px}
-.cd-mk li i.up{color:#16a34a}.cd-mk li i.dn{color:#dc2626}.cd-mk li.fu{background:color-mix(in srgb,#16a34a 12%,transparent)}.cd-mk li.fd{background:color-mix(in srgb,#dc2626 12%,transparent)}.cd-mk .muted{font-size:12px;margin:8px 0 0}
+.cd-mk{position:relative;padding:16px 16px 12px;border-radius:14px;background:linear-gradient(180deg,#111827 0%,#0a0e16 100%);border:1px solid #1f2937;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 28px -14px rgba(0,0,0,.55);color:#e5e9f0;overflow:hidden}
+.cd-mk::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(232,197,106,.6) 30%,rgba(232,197,106,.6) 70%,transparent)}
+.cd-rr .cd-mk .kick{display:flex;align-items:center;gap:9px;border:0;padding:0 0 12px;margin:0 0 4px;border-bottom:1px solid rgba(255,255,255,.08);font:700 11px 'Public Sans',sans-serif;letter-spacing:.18em;color:#e8c56a}
+.cd-mk .kick::before{content:"";width:7px;height:7px;border-radius:50%;background:#34d399;animation:tkp 2s ease-out infinite}
+.cd-mk ul{list-style:none;margin:0;padding:0}
+.cd-mk li{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"b em" "s i";column-gap:10px;row-gap:3px;align-items:center;margin:0 -8px;padding:9px 8px;border-radius:8px;border-bottom:1px solid rgba(255,255,255,.05);transition:background .2s}
+.cd-mk li:last-child{border-bottom:0}.cd-mk li:hover{background:rgba(255,255,255,.04)}
+.cd-mk li b{grid-area:b;font:700 13px 'Public Sans',sans-serif;letter-spacing:.04em;color:#fff;transition:color .2s}
+.cd-mk li small{grid-area:s;font:12px 'Public Sans',sans-serif;color:#8b95a5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-mk li em{grid-area:em;justify-self:end;font:600 13.5px 'IBM Plex Mono',monospace;font-style:normal;font-variant-numeric:tabular-nums;color:#f3f5f8;border-radius:4px;padding:1px 4px;margin-right:-4px}
+.cd-mk li i{grid-area:i;justify-self:end;font:600 11px 'Public Sans',sans-serif;font-style:normal;font-variant-numeric:tabular-nums;padding:2px 8px;border-radius:999px;line-height:1.35;color:#8b95a5;background:rgba(255,255,255,.05)}
+.cd-mk li i.up{color:#4ade80;background:rgba(74,222,128,.1);box-shadow:inset 0 0 0 1px rgba(74,222,128,.18)}.cd-mk li i.dn{color:#f87171;background:rgba(248,113,113,.1);box-shadow:inset 0 0 0 1px rgba(248,113,113,.18)}
+.cd-mk li.fu em{animation:tkfu 1s ease-out}.cd-mk li.fd em{animation:tkfd 1s ease-out}
+.cd-mk .muted{margin:10px 0 0;padding-top:10px;border-top:1px solid rgba(255,255,255,.08);font:600 9.5px 'Public Sans',sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#6b7585}
+.cd-mk .mk-bl{display:flex;justify-content:space-between;align-items:center;margin:12px 0 0;padding:10px 12px;border-radius:9px;background:rgba(232,197,106,.08);box-shadow:inset 0 0 0 1px rgba(232,197,106,.22);color:#e8c56a;font:700 12.5px 'Public Sans',sans-serif;text-decoration:none;transition:background .2s}
+.cd-mk .mk-bl:hover{background:rgba(232,197,106,.15);color:#f5dc96}
 .cd-ex{display:flex;flex-direction:column}.cd-ex a{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--s-line);text-decoration:none;color:var(--s-ink);font:600 15px 'Public Sans',sans-serif}.cd-ex a span{color:var(--ac)}.cd-ex a:hover{color:var(--ac)}
 @media (max-width:1080px){.cd-riv{grid-template-columns:minmax(0,1fr)}.cd-rr{display:none}}
 .adv-no{margin:12px 0 0;padding-left:20px;display:grid;gap:6px;color:var(--s-mut)}
@@ -381,7 +394,7 @@ a.tk-l:hover{color:#f5dc96}
 .edlist{margin:0;padding-left:22px;font:400 17px/1.5 'Source Serif 4',serif}.edlist li{margin:0 0 10px}.edlist a{color:var(--s-ink)}
 .crumb{font:400 13px 'Public Sans',sans-serif;color:var(--s-mut);margin-bottom:10px}.crumb a{color:var(--s-mut)}
 /* CryptoBorne: rail coin links, coin chips, coin page price, market overview, breaking label */
-.cd-mk li a{display:contents;color:inherit;text-decoration:none}.cd-mk li:hover b{color:var(--ac)}
+.cd-mk li a{display:contents;color:inherit;text-decoration:none}.cd-mk li:hover b{color:#e8c56a}
 .cd-ex .cd-cn{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.cd-ex .cd-cn a{display:inline-block;padding:5px 9px;border:1px solid var(--s-line);border-radius:999px;font:600 12px 'IBM Plex Mono',monospace;color:var(--s-ink)}.cd-ex .cd-cn a:hover{border-color:var(--ac);color:var(--ac)}
 .cxr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:18px 0}.cxr>span{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--s-mut);margin-right:4px}
 .cx{display:inline-flex;align-items:baseline;gap:7px;padding:6px 11px;border:1px solid var(--s-line);border-radius:999px;background:var(--s-soft);text-decoration:none;color:var(--s-ink);font:500 13px 'IBM Plex Mono',monospace}.cx:hover{border-color:var(--ac)}.cx b{font-weight:700}.cx em{font-style:normal}.cx i{font-style:normal;font-size:12px}
