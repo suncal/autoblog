@@ -7,7 +7,7 @@ import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
-import { crawlMarket, bloomData, bloomBody, bloomPromo } from "./bloom.js";
+import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo } from "./bloom.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -2163,15 +2163,17 @@ async function handle(req, env, ctx) {
       return html(shell({ s, title: q ? `${q} — search | ${s.name}` : `Search | ${s.name}`, desc: `Search ${s.name} News.`, noindex: true, body: `${header(s, base)}${searchBody({ esc, base, q, rows, when: (d) => fmtET(d) })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { "x-robots-tag": "noindex" });
     }
     if (s.id === "cr" && rest === "bloom.json") {
-      const cache = caches.default, key = new Request(url.origin + url.pathname);
+      const cache = caches.default, key = new Request(url.origin + url.pathname + "?v=2");
+      ctx?.waitUntil?.(maybeCrawl(env).catch(() => {})); // backstop crawl; claims at most one run per 10 min
       const hit = await cache.match(key); if (hit) return hit;
-      const res = new Response(JSON.stringify(await bloomData(env)), { headers: { "content-type": "application/json", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" } });
-      ctx?.waitUntil?.(cache.put(key, res.clone()));
+      const data = await bloomData(env), age = !data.coins.length ? 0 : data.complete ? 300 : 60; // never cache an empty list
+      const res = new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": age ? `public, max-age=${age}` : "no-store", "access-control-allow-origin": "*" } });
+      if (age) ctx?.waitUntil?.(cache.put(key, res.clone()));
       return res;
     }
     if (s.id === "cr" && rest === "bloom") {
       const base = siteBase(req, s);
-      return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinGecko lists, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+      return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
     }
     if (s.id === "cr" && (rest === "prices" || rest === "convert" || rest === "learn")) {
       const base = siteBase(req, s), canonical = `${base}/${rest}`;
