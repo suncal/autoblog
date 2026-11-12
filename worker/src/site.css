@@ -649,3 +649,15 @@ a.tk-l:hover{color:#f5dc96}
 .cv-row{display:flex;align-items:center;gap:8px;margin:10px 0 0}.cv-row label{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font:600 12px 'IBM Plex Mono',monospace;color:var(--s-mut)}.cv-row input{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--s-line);border-radius:6px;background:var(--s-bg);color:var(--s-ink);font:500 16px 'IBM Plex Mono',monospace}.cv-eq{font:600 18px 'IBM Plex Mono',monospace;color:var(--s-mut);padding-top:18px}
 .faq{margin:30px 0 0}.faq details{border-bottom:1px solid var(--s-line);padding:12px 0}.faq summary{cursor:pointer;font:650 16px 'Public Sans',sans-serif;color:var(--s-ink)}.faq details p{margin:8px 0 0;font:16px/1.6 'Source Serif 4',Georgia,serif}
 @media (max-width:640px){.coin-g{grid-template-columns:1fr}.cs dl{grid-template-columns:1fr}.cc{padding:12px}.cc-box{height:200px}.cc-r button{padding:6px 10px}}
+/* Opinion columns */
+.chip.op{color:#7a4a00;background:#fff1d6}
+.op-note{border-left:4px solid #c98a12;background:var(--s-soft);padding:10px 14px;border-radius:4px;font-size:15px;line-height:1.5;margin:14px 0}
+.op-list{list-style:none;margin:24px 0;padding:0;display:grid;gap:0}
+.op-list li{border-top:1px solid var(--s-line)}.op-list li:last-child{border-bottom:1px solid var(--s-line)}
+.op-list a{display:block;padding:18px 0;color:inherit;text-decoration:none}
+.op-list h2{font-size:22px;line-height:1.25;margin:8px 0 6px}.op-list a:hover h2{text-decoration:underline}
+.op-list p{margin:0 0 8px;color:var(--s-mut);font-size:16px;line-height:1.5}.op-by{font-size:14px;color:var(--s-mut)}
+.op-empty{border:1px dashed var(--s-line);border-radius:6px;padding:22px;margin:24px 0}.op-empty h2{margin:0 0 6px;font-size:20px}.op-empty p{margin:0;color:var(--s-mut)}
+.op-pitch{background:var(--s-soft);border:1px solid var(--s-line);border-radius:6px;padding:18px 20px;margin:24px 0}.op-pitch p{margin:6px 0 12px;line-height:1.5}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chip.op{color:#ffcf7a;background:#3a2a0e}}
+:root[data-theme="dark"] .chip.op{color:#ffcf7a;background:#3a2a0e}

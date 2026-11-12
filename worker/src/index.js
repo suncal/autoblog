@@ -10,6 +10,7 @@ import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, se
 import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES } from "./coins.js";
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
 import { compassBody, snapshot, historyData } from "./compass.js";
+import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -201,13 +202,13 @@ function header(s, base) {
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 function cdHeader(s, base, day) {
   const b = esc(base);
-  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`], ["Market Bloom", `${b}/bloom`], ["Compass", `${b}/compass`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
+  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`], ["Market Bloom", `${b}/bloom`], ["Compass", `${b}/compass`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
   // Desktop bar: one row, never wrapping. Market tools sit under one "Markets" menu; "Write for us" lives in the utility strip.
   const desks = (DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]);
   const mk = s.id === "cr" ? desks.find(([n]) => n === "Markets") : null;
   const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"]] : [];
-  const flat = [["Latest", `${b}/`], ...desks.filter((d) => d !== mk), ...(s.id === "cr" ? [["Learn", `${b}/learn`]] : [])];
+  const flat = [["Latest", `${b}/`], ...desks.filter((d) => d !== mk), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : [])];
   const drop = tools.length ? `<div class="cdm-dd"><button type="button" aria-haspopup="true" aria-expanded="false">Markets<svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="cdm-pop" role="menu">${tools.map(([n, u, d]) => `<a role="menuitem" href="${u}"><b>${esc(n)}</b><span>${esc(d)}</span></a>`).join("")}</div></div>` : "";
   const bar = `<a href="${flat[0][1]}">${esc(flat[0][0])}</a>${drop}${flat.slice(1).map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("")}${s.id === "cr" ? "" : `<a href="${b}/contribute">Write for us</a>`}`;
   return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${bar}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
@@ -224,6 +225,8 @@ const DESKS = {
 };
 // The headline decides first; tags only break a tie when the headline matches no specific desk.
 const deskFor = (s, post, d) => { const l = DESKS[s.id]; if (!l) return ""; const pick = (t) => l.slice(0, -1).find(([, re]) => re.test(t)); return (pick(post.title) || pick((d.tags || []).join(" ")) || l[l.length - 1])[0]; };
+// Opinion columns: a post whose data carries {opinion:{author, role?, bio?, url?, disclosure?}}. Written by a named author,
+// created from /admin/opinion as pending_review, so nothing runs until the editor approves it.
 // Topic hubs at /topic/<tag>, built from each story's tags. A hub joins the sitemap and gets linked from stories
 // only once it holds TOPIC_MIN stories, so thin one-story pages stay out of search.
 const TOPIC_MIN = 3;
@@ -414,6 +417,36 @@ async function deskPage(req, env, s, base, name) {
   const list = storyList(req, s, base, rows, name);
   const head = collectionLd(s, base, `${base}/${deskSlug(name)}`, `${name} news`, dek, rows);
   return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
+}
+async function opinionPage(req, env, s, base) {
+  const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at,data FROM posts WHERE site=? AND status='published' AND data LIKE '%\"opinion\"%' ORDER BY published_at DESC LIMIT 200").bind(s.id).all()).results
+    .map((r) => ({ ...r, op: opinionOf(parse(r.data, {})) })).filter((r) => r.op).slice(0, 60);
+  const dek = `Signed columns from people who work in and around crypto. Each piece is the author's own view, not ${s.name}'s, and none of it is investment advice.`;
+  const b = esc(base);
+  const list = rows.length ? `<ul class="op-list">${rows.map((r) => `<li><a href="${b}/${esc(r.slug)}"><span class="chip op">Opinion</span><h2>${esc(r.title)}</h2>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}<span class="op-by">By ${esc(r.op.author)}${r.op.role ? `, ${esc(r.op.role)}` : ""} · <time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></span></a></li>`).join("")}</ul>`
+    : `<div class="op-empty"><h2>No columns yet</h2><p>The first ones are being edited now. Have an argument worth making about crypto, markets or policy?</p></div>`;
+  const head = collectionLd(s, base, `${base}/opinion`, "Opinion", dek, rows);
+  return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>Opinion</h1><p class="dek">${esc(dek)}</p>${list}
+<div class="op-pitch"><b>Write for Opinion</b><p>We take pitches from builders, investors, lawyers and researchers. Columns run under your own name, after the editor has read them. Tell us what you hold that's relevant to your piece and we'll print it with the column.</p><a class="btn" href="${b}/contribute">Pitch a column</a></div>
+${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
+}
+async function adminOpinion(env, msg = "", v = {}) {
+  const sites = (await allSites(env)).filter((s) => OPINION_SITES.has(s.id));
+  const f = (n, l, c = "", ta = 0) => `<label class="${c}">${l}${ta ? `<textarea name="${n}" rows="${ta}">${esc(v[n] || "")}</textarea>` : `<input name="${n}" value="${esc(v[n] || "")}">`}</label>`;
+  return adminShell(env, "/admin/opinion", "New opinion column", "Paste a signed column. It goes to the review queue as a draft and runs only when you approve it there.",
+    `${msg ? `<p class="note ${/^Saved/.test(msg) ? "ok" : "bad"}">${msg}</p>` : ""}<section class="card"><form method="post" action="/admin/opinion" class="card-b">
+<fieldset class="fs"><legend>Column</legend><div class="grid"><label>Site<select name="site">${sites.map((s) => `<option value="${esc(s.id)}"${v.site === s.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>${f("title", "Headline", "w3")}${f("dek", "One-line summary", "w4")}${f("body", "Body (## for a subheading, blank line between paragraphs)", "w4", 18)}</div></fieldset>
+<fieldset class="fs"><legend>Author</legend><div class="grid">${f("author", "Name")}${f("role", "Role, e.g. Founder, Acme Labs", "w2")}${f("url", "Profile link (optional)")}${f("bio", "Short bio", "w4", 2)}${f("disclosure", "Disclosure of relevant holdings or ties (printed with the column)", "w4", 2)}</div></fieldset>
+<p class="help">Opinion columns are not auto-published. Check the facts and any figures before you approve.</p><div class="save"><button class="b pri">Save as draft</button></div></form></section>`);
+}
+async function saveOpinion(env, f) {
+  const p = parseOpinion(f); if (p.err) return p;
+  const { v, data } = p;
+  let slug = opSlug(v.title);
+  if (await env.DB.prepare("SELECT 1 FROM posts WHERE site=? AND slug=?").bind(v.site, slug).first()) slug = `${slug}-${Date.now().toString(36)}`;
+  const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,updated_at,data,qc,sources,note) VALUES (?,?,?,?, 'pending_review', ?,?,?,?,?,?)")
+    .bind(v.site, slug, v.title, v.dek, now(), now(), JSON.stringify(data), "{}", "[]", `Opinion column by ${v.author}, added in admin`).run();
+  return { id: r.meta?.last_row_id };
 }
 function aboutPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
@@ -628,7 +661,8 @@ function renderArticle(req, s, post, related, opts = {}) {
   const url = `${base}/${post.slug}`;
   const pub = post.published_at || post.created_at;
   const upd = post.updated_at || pub;
-  const desk = deskFor(s, post, d);
+  const op = opinionOf(d);
+  const desk = op ? "Opinion" : deskFor(s, post, d);
   const cx = s.id === "cr" ? coinsIn(post, d) : [];
   const sx = s.id === "ld" ? stocksIn(post, d) : [];
   const stockRow = sx.length ? `<div class="cxr"><span>Stocks in this story</span>${sx.map(([c, n, slug]) => `<a class="cx lv" data-s="${c}" href="${esc(base)}/${slug}" title="${esc(n)} stock news"><b>${c}</b><em>—</em><i>—</i></a>`).join("")}</div>` : "";
@@ -655,9 +689,9 @@ function renderArticle(req, s, post, related, opts = {}) {
   const log = (d.log || [[pub, "Published."]]).map(([t, x]) => `<li><time datetime="${esc(t)}">${esc(fmtET(t))}</time> ${esc(x)}</li>`).join("");
   const rel = related.map((r) => `<a class="rel" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" loading="lazy" width="320" height="180">` : ""}<span class="chip">${esc((s.id === "cr" && deskFor(s, r, {})) || s.section)}</span><b>${esc(r.title)}</b><span class="muted small">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</span></a>`).join("");
   const ld = [{
-    "@context": "https://schema.org", "@type": "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
+    "@context": "https://schema.org", "@type": op ? "OpinionNewsArticle" : "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
     image: img ? [img] : undefined, datePublished: pub, dateModified: upd, mainEntityOfPage: url,
-    author: s.editor ? { "@type": "Person", name: s.editor, url: `${base}/editor` } : { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
+    author: op ? { "@type": "Person", name: op.author, ...(op.url ? { url: op.url } : {}) } : s.editor ? { "@type": "Person", name: s.editor, url: `${base}/editor` } : { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
     publisher: { "@type": "Organization", name: s.name, url: `https://${s.domain}/` },
     citation: sources.map((x) => x.url), keywords: (d.tags || []).join(", "),
   }, {
@@ -669,22 +703,22 @@ function renderArticle(req, s, post, related, opts = {}) {
   if (faq.length) ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: String(f.a).replace(/\s*\[\d+\]/g, "") } })) });
   const head = `<meta property="og:type" content="article"><meta property="og:title" content="${esc(post.title)}"><meta property="og:description" content="${esc(d.meta_description || post.dek)}">${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ""}
 <link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>`;
-  const by = `<b>${esc(s.name)}</b>${desk ? ` · ${esc(desk)} Desk` : ""}${s.editor ? ` · Edited by <a href="${esc(base)}/editor">${esc(s.editor)}</a>` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
+  const by = op ? `<b>Opinion</b> · By ${esc(op.author)}${op.role ? `, ${esc(op.role)}` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time> · ${read} min read` : `<b>${esc(s.name)}</b>${desk ? ` · ${esc(desk)} Desk` : ""}${s.editor ? ` · Edited by <a href="${esc(base)}/editor">${esc(s.editor)}</a>` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
   const html = `${opts.banner || ""}<div class="prog" aria-hidden="true"><i></i></div>${header(s, base)}<main class="ag" id="main"><div>${sideAd(s, "tall")}</div><article class="art" data-url="${esc(url)}" data-title="${esc(`${post.title} | ${s.name}`)}"${opts.next ? ` data-next="${esc(base)}/${esc(opts.next.slug)}"` : ""}>
 <nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › ${desk ? `<a href="${esc(base)}/${deskSlug(desk)}">${esc(desk)}</a>` : `<span>${esc(s.section)}</span>`}</nav>
-<span class="chip">${esc(desk || s.section)}</span>${s.id === "cr" ? brk(pub) : ""}<h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
-<div class="by">${by}</div>${shareBar(url, post.title)}
+<span class="chip${op ? " op" : ""}">${esc(desk || s.section)}</span>${s.id === "cr" && !op ? brk(pub) : ""}<h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
+<div class="by">${by}</div>${op ? `<p class="op-note"><b>Opinion.</b> ${esc(opinionNote(s, op))}</p>` : ""}${shareBar(url, post.title)}
 ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">${imgCredit(s, d)}</span></figcaption></figure>` : ""}
-${coinRow}${stockRow}<div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
+${coinRow}${stockRow}${(d.takeaways || []).length ? `<div class="kt"><b>Key takeaways</b><ul>${d.takeaways.map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>` : ""}
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
 ${docBox(s, post, d)}
 ${faqHtml}
 ${topicLinks(base, opts.topics || [])}
-<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
+${op ? `<details class="method"><summary>About this piece</summary><p>Opinion columns are written by the named author and read by ${esc(s.name)}'s editor before they run. ${esc(opinionNote(s, op))} Figures in the piece link to their sources.</p></details>` : `<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>`}
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
-<div class="srcs"><b>Sources</b><ol>${src}</ol></div>
-<div class="author">${s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
+${src ? `<div class="srcs"><b>Sources</b><ol>${src}</ol></div>` : ""}
+<div class="author">${op ? `<b>About the author</b><p>${esc(op.author)}${op.bio ? `: ${esc(op.bio)}` : ""}${op.url ? ` <a href="${esc(op.url)}" rel="nofollow noopener" target="_blank">Profile</a>` : ""}</p><p>Want to argue the other side? <a href="${esc(base)}/contribute">Pitch a response</a>.</p>` : s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
 ${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, related.map((r) => r.title), { form: "article", post: post.id, topic: desk })}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${related.length ? `<b class="rl-k">More stories</b><ol class="rl">${related.slice(0, 5).map((r) => `<li><a href="${esc(base)}/${esc(r.slug)}">${esc(r.title)}</a></li>`).join("")}</ol>` : ""}${sideAd(s, "mini")}</nav></aside></main>
@@ -768,6 +802,7 @@ async function renderSitemap(req, env, only) {
     urls.push(`<url><loc>${esc(base)}/</loc></url>`);
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
+    if (OPINION_SITES.has(s.id)) urls.push(`<url><loc>${esc(base)}/opinion</loc></url>`);
     if (s.id === "cr") for (const t of ["prices", "convert", "learn"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
@@ -956,6 +991,7 @@ const IC = {
   queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
   mail: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
   users: ico('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5.5 6.5-5.5s5.7 2.1 6.5 5.5M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.7.7 3 2.6 3.5 5.2"/>'),
+  pen: ico('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14 7 3 3"/>'),
   inbox: ico('<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>'),
   gear: ico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   out: ico('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
@@ -989,6 +1025,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
     ["/admin/subscribers", "users", "Subscribers", ""],
     ["/admin/inquiries", "inbox", "Inquiries", inq ? `<span class="ct">${inq}</span>` : ""],
+    ["/admin/opinion", "pen", "New opinion column", ""],
     ["/admin/social", "share", "Social", sfail ? `<span class="ct">${sfail}</span>` : ""],
     ["/admin/sites", "gear", "Site settings", ""],
   ].map(([h, i, l, c]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ""}>${IC[i]}<span>${l}</span>${c}</a>`).join("");
@@ -2073,6 +2110,12 @@ async function handle(req, env, ctx) {
     if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
     if (p === "/admin/inquiries") return html(await adminInquiries(env));
+    if (p === "/admin/opinion" && m === "GET") return html(await adminOpinion(env));
+    if (p === "/admin/opinion" && m === "POST") {
+      const r = await saveOpinion(env, await req.formData());
+      if (r.err) return html(await adminOpinion(env, esc(r.err), r.v), 400);
+      return new Response(null, { status: 303, headers: { location: `/admin/p/${r.id}` } });
+    }
     if (p === "/admin/emails") return html(await adminEmails(req, env));
     if (p === "/admin/social") { const sq = new URL(req.url).searchParams; return html(await adminSocial(req, env, sq.get("msg") || "", sq.get("bad") === "1")); }
     const cm = p.match(/^\/admin\/social\/(connect|pick|form|disconnect)\/([a-z0-9]+)\/([a-z]+)$/);
@@ -2273,6 +2316,7 @@ async function handle(req, env, ctx) {
     if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) price, chart and news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const desk = deskByslug(s, rest);
     if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, ...(await deskPage(req, env, s, base, desk[0])), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    if (rest === "opinion" && OPINION_SITES.has(s.id)) { const base = siteBase(req, s); return html(shell({ s, title: `Opinion | ${s.name}`, desc: `Signed opinion columns on ${s.beat || "crypto"}. The views are the authors' own.`, canonical: `${base}/opinion`, ...(await opinionPage(req, env, s, base)), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "advertise") { const base = siteBase(req, s); return html(shell({ s, title: `Advertise with ${s.name}`, desc: `Display, sponsored content and newsletter advertising on ${s.name}.`, canonical: `${base}/advertise`, body: await advertisePage(s, base, env), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "contribute") {
       const base = siteBase(req, s);
