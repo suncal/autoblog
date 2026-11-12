@@ -57,3 +57,17 @@ test("a page view starts at most one crawl per 10 minutes, and every run records
   const bad = await B.crawlMarket(env, { fetcher: async () => { throw new Error("subrequest limit"); }, sleep: nap });
   assert.equal(bad.err, "subrequest limit"); assert.equal((await B.bloomData(env)).crawl.err, "subrequest limit");
 });
+
+test("ticker data keeps the first coin per symbol and reads the global totals", async () => {
+  const rows = (start) => start === "0" ? [coin(1, 5e8), { ...coin(2, 4e8), symbol: "matic", price_usd: "0.37" }] : [{ ...coin(3, 1e3), symbol: "s1", price_usd: "9" }];
+  const fetcher = async (u) => ({ ok: true, json: async () => u.includes("/global/") ? [{ total_mcap: 2.4e12, mcap_change: "-0.52", btc_d: "60.27" }] : { data: rows(new URL(u).searchParams.get("start")) } });
+  const t = await B.tickerData({ fetcher });
+  assert.deepEqual(t.p.S1, [1.23457, -2.35]); assert.deepEqual(t.p.MATIC, [0.37, -2.35]); assert.equal(t.p.POL, undefined); // CoinLore's MATIC row is stale, never alias it to POL
+  assert.deepEqual(t.g, { cap: 2.4e12, ch: -0.52, btc: 60.27 });
+});
+
+test("merge ignores a market cap that contradicts the coin's own rank", () => {
+  const rows = [{ page: 1, at: "2026-11-12T01:00:00Z", data: JSON.stringify([["btc", "BTC", "Bitcoin", 1, 1.4e12, 1e11, 0, 0, 0, 1], ["feg", "FEG", "FEG", 1, 1.08e12, 7e4, 0, 0, 0, 2761], ["eth", "ETH", "Ether", 1, 2.5e11, 7e9, 0, 0, 0, 2]]) }];
+  const m = B.merge(rows);
+  assert.deepEqual(m.coins.map((c) => c[0]), ["btc", "eth", "feg"]); assert.equal(m.coins[2][4], 0); assert.equal(m.noCap, 1);
+});
