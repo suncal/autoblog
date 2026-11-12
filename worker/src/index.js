@@ -6,7 +6,7 @@ import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, M
 import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
-import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, confirmEmail } from "./signup.js";
+import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -1578,48 +1578,42 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 </table></td></tr></table></body></html>`;
 }
 
-const CONFIRM_CAP = 60; // per site, per hour
-const REMIND_AFTER = () => new Date(Date.now() - 2 * 864e5).toISOString();
-const REMIND_UNTIL = () => new Date(Date.now() - 7 * 864e5).toISOString();
+const SIGNUP_IP_CAP = 5; // signups per IP, per hour
 const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
-const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND (confirm_sent_at>? OR remind_sent_at>?)", s.id, hourAgo(), hourAgo()))?.n || 0) >= CONFIRM_CAP;
 
-async function sendConfirm(env, s, row, reminder = false) {
-  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`, reminder);
-  await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
-  await env.DB.prepare(`UPDATE subscribers SET ${reminder ? "remind_sent_at" : "confirm_sent_at"}=? WHERE rowid=?`).bind(now(), row.id).run();
+// Does the domain accept mail? MX first, then the implicit A-record fallback. A DNS outage lets the signup through.
+async function hasMail(domain) {
+  const ask = async (type) => {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`, { headers: { accept: "application/dns-json" } });
+    if (!r.ok) throw new Error(`dns ${r.status}`);
+    const j = await r.json();
+    if (j.Status === 3) return false; // NXDOMAIN
+    return (j.Answer || []).some((x) => x.type === (type === "MX" ? 15 : 1) && !(type === "MX" && /^0 \.?$/.test(x.data)));
+  };
+  try { return (await ask("MX")) || (await ask("A")); } catch { return true; }
 }
 
-async function startSignup(env, s, email, { source, post, topic }) {
-  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status, confirm_sent_at FROM subscribers WHERE site=? AND email=?", s.id, email);
-  if (row?.status === "active" || row?.confirm_sent_at > hourAgo()) return;
-  let id = row?.id;
+// Single opt-in: a real-looking address goes straight onto the list and gets the welcome email with the free guide.
+async function startSignup(env, s, email, { source, post, topic, ip }) {
+  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status FROM subscribers WHERE site=? AND email=?", s.id, email);
+  if (row?.status === "active") return;
+  const at = now();
   if (row) {
-    await env.DB.prepare("UPDATE subscribers SET status='pending', source=?, source_post=?, topic=COALESCE(?,topic), confirm_sent_at=NULL, remind_sent_at=NULL WHERE rowid=?").bind(source, post, topic, id).run();
+    await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=?, source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=? WHERE rowid=?").bind(at, source, post, topic, ip, row.id).run();
   } else {
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic) VALUES (?,?,?,'pending',?,?,?)").bind(s.id, email, now(), source, post, topic).run();
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, confirmed_at, source, source_post, topic, ip_hash) VALUES (?,?,?,'active',?,?,?,?,?)").bind(s.id, email, at, at, source, post, topic, ip).run();
     if (!ins.meta?.changes) return;
-    id = ins.meta.last_row_id;
   }
-  if (senderReady(env, s) && !(await confirmCapped(env, s))) await sendConfirm(env, s, { id, email });
+  await queueWelcome(env, s, email);
 }
 
-// Confirmation mail that a cap or a send failure held back.
-async function sendPendingConfirms(env) {
-  const since = new Date(Date.now() - 2 * 864e5).toISOString();
-  for (const s of await allSites(env)) {
-    if (!senderReady(env, s)) continue;
-    const rows = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", s.id, since);
-    for (const r of rows) {
-      if (await confirmCapped(env, s)) break;
-      await sendConfirm(env, s, r).catch(() => {});
-    }
-    // One reminder, 48h after the first email, only for signups under a week old.
-    const due = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND remind_sent_at IS NULL AND confirm_sent_at<? AND confirm_sent_at>? ORDER BY rowid LIMIT 50", s.id, REMIND_AFTER(), REMIND_UNTIL());
-    for (const r of due) {
-      if (await confirmCapped(env, s)) break;
-      await sendConfirm(env, s, r, true).catch(() => {});
-    }
+// Signups left pending from the double opt-in days (or a confirm link never clicked) join the list and get their welcome.
+async function activatePending(env) {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const rows = await qa(env, "SELECT rowid id, site, email FROM subscribers WHERE status='pending' AND created_at>? ORDER BY rowid LIMIT 50", since);
+  for (const r of rows) {
+    const ok = await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=? WHERE rowid=? AND status='pending'").bind(now(), r.id).run();
+    if (ok.meta?.changes) await queueWelcome(env, await getSite(env, r.site), r.email).catch(() => {});
   }
 }
 
@@ -1687,7 +1681,12 @@ async function sendCampaign(env, c) {
         await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: r.email, subject: c.subject, html: emailHtml(s, c.kind, posts, u, x), text: emailText(s, c.kind, posts, u, x),
         headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
       sent++;
-    } catch (e) { err = String(e?.message || e).slice(0, 200); }
+    } catch (e) {
+      err = String(e?.message || e).slice(0, 200);
+      // A hard rejection of this one address (not a config or quota problem) takes it off the list.
+      if (/recipient|mailbox|no such user|does not exist|invalid address|5\.1\.[0-9]|\b55[0-3]\b/i.test(err) && !/sender|from|domain not|quota|rate/i.test(err))
+        await env.DB.prepare("UPDATE subscribers SET status='bounced' WHERE rowid=?").bind(r.id).run().catch(() => {});
+    }
   }
   // Keep the provider's error on the campaign so a send that keeps failing shows up in /admin/emails instead of retrying silently.
   if (!sent) { await env.DB.prepare("UPDATE campaigns SET status='held', last_error=? WHERE id=?").bind(err, c.id).run(); return `Send failed: ${err}`; }
@@ -2103,10 +2102,22 @@ async function handle(req, env, ctx) {
     const f = await req.formData();
     const email = String(f.get("email") || "").trim().toLowerCase();
     const s = await getSite(env, String(f.get("site") || ""));
-    if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check your email address", body: `<main class="idx"><h1>That email address doesn't look right.</h1><p><a href="javascript:history.back()">Go back</a></p></main>`, noindex: true }), 400);
-    if (!isBot(f.get("hp_field"))) ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)) }).catch(() => {}));
-    const base = siteBase(req, s);
-    return html(shell({ s, title: "Check your email", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Check your email.</h1><p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
+    const base = s ? siteBase(req, s) : "";
+    const page = (h, p, code = 200) => html(shell({ s, title: h, noindex: true, body: `${s ? header(s, base) : ""}<main class="idx"><h1>${esc(h)}</h1>${p}</main>${s ? footer(s, base) : ""}` }), code);
+    const back = '<p><a href="javascript:history.back()">Go back</a></p>';
+    if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return page("That email address doesn't look right.", back, 400);
+    if (isBot(f.get("hp_field"))) return page("You're in.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
+    const fix = suggestEmail(email);
+    if (fix) {
+      const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("");
+      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none"><button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
+    }
+    if (isDisposable(email) || !(await hasMail(email.slice(email.lastIndexOf("@") + 1)))) return page("That address can't receive our emails.", `<p class="dek">Please use an inbox you check, like your personal or work email.</p>${back}`, 400);
+    const ip = req.headers.get("cf-connecting-ip") ? (await hmac(env, `ip|${req.headers.get("cf-connecting-ip")}`)).slice(0, 24) : null;
+    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND confirmed_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP)
+      return page("Too many signups from this connection.", `<p class="dek">Please try again in an hour.</p>${back}`, 429);
+    ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)), ip }).catch(() => {}));
+    return page("You're in.", `<p class="dek">${esc(email)} is on the ${esc(s.name)} Brief. Your welcome email with the free guide is on its way. It can take a few minutes, so check spam if you don't see it.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
   }
   let mm = p.match(/^\/img\/(\d+)$/);
   if (mm) {
@@ -2198,7 +2209,7 @@ export default {
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
-    ctx.waitUntil(sendPendingConfirms(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(activatePending(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };

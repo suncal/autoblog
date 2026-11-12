@@ -226,3 +226,23 @@ export const confirmEmail = (s, url, reminder = false) => {
     text: `${reminder ? "Reminder: you haven't confirmed yet. " : ""}Confirm your email to start getting the ${s.name} Brief.${gift}\n\n${url}\n\n${reminder ? "This is the only reminder. If you didn't ask for this, ignore it and we won't email you again." : "If you didn't ask for this, ignore this email. We'll send one reminder at most, then nothing else."}\n\n${s.name} · ${s.postal_address || ""}`,
   };
 };
+
+// Single opt-in safeguards: catch common domain typos and throwaway inboxes before an address joins the list.
+const TYPOS = {
+  "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gamil.com": "gmail.com", "gmali.com": "gmail.com", "gnail.com": "gmail.com", "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmail.cm": "gmail.com", "gmaill.com": "gmail.com", "gmal.com": "gmail.com", "gmail.om": "gmail.com", "gmail.comm": "gmail.com", "gmsil.com": "gmail.com",
+  "yahooo.com": "yahoo.com", "yaho.com": "yahoo.com", "yahoo.co": "yahoo.com", "yahoo.con": "yahoo.com", "yhoo.com": "yahoo.com", "tahoo.com": "yahoo.com",
+  "hotmial.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.co": "hotmail.com", "hotmail.con": "hotmail.com", "hotmal.com": "hotmail.com", "homail.com": "hotmail.com",
+  "outlok.com": "outlook.com", "outloo.com": "outlook.com", "outlook.co": "outlook.com", "outlook.con": "outlook.com", "outllok.com": "outlook.com",
+  "iclod.com": "icloud.com", "icloud.co": "icloud.com", "icloud.con": "icloud.com", "icoud.com": "icloud.com", "iclould.com": "icloud.com",
+  "aol.co": "aol.com", "aol.con": "aol.com", "protonmail.co": "protonmail.com", "comcast.ner": "comcast.net", "verizon.ner": "verizon.net", "att.ner": "att.net",
+};
+export const suggestEmail = (email) => {
+  const at = email.lastIndexOf("@"), d = email.slice(at + 1);
+  return TYPOS[d] ? `${email.slice(0, at)}@${TYPOS[d]}` : null;
+};
+
+const DISPOSABLE = new Set(("mailinator.com guerrillamail.com guerrillamail.net guerrillamail.org sharklasers.com grr.la 10minutemail.com 10minutemail.net tempmail.com temp-mail.org temp-mail.io tempmail.net tempmailo.com tempr.email throwawaymail.com yopmail.com yopmail.net yopmail.fr getnada.com nada.email dispostable.com trashmail.com trashmail.net maildrop.cc mailnesia.com mintemail.com mohmal.com fakeinbox.com spamgourmet.com mailcatch.com emailondeck.com getairmail.com burnermail.io inboxkitten.com mailpoof.com moakt.com tmail.ws tmpmail.org tmpmail.net discard.email spambox.us mytemp.email 33mail.com mailsac.com harakirimail.com mvrht.com emailfake.com fakemail.net 1secmail.com 1secmail.org 1secmail.net linshiyouxiang.net mail.tm dropmail.me tempinbox.com spam4.me").split(" "));
+export const isDisposable = (email) => {
+  const d = email.slice(email.lastIndexOf("@") + 1);
+  return DISPOSABLE.has(d) || [...DISPOSABLE].some((x) => d.endsWith(`.${x}`));
+};

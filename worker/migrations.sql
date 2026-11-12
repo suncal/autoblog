@@ -43,3 +43,4 @@ ALTER TABLE subscribers ADD COLUMN confirm_sent_at TEXT;
 
 -- One confirm reminder after 48h
 ALTER TABLE subscribers ADD COLUMN remind_sent_at TEXT;
+ALTER TABLE subscribers ADD COLUMN ip_hash TEXT;

@@ -83,3 +83,19 @@ test("reminder email says it is a reminder and the only one, with the same link"
   assert.ok(r.html.includes("confirm?u=1&amp;t=abc"));
   assert.ok(first.text.includes("one reminder at most"));
 });
+
+import { suggestEmail, isDisposable } from "../src/signup.js";
+
+test("common domain typos get a suggestion, real domains do not", () => {
+  assert.equal(suggestEmail("jane.doe@gmial.com"), "jane.doe@gmail.com");
+  assert.equal(suggestEmail("a@hotmail.con"), "a@hotmail.com");
+  assert.equal(suggestEmail("a@gmail.com"), null);
+  assert.equal(suggestEmail("a@company.io"), null);
+});
+
+test("throwaway inboxes are flagged, normal ones are not", () => {
+  assert.ok(isDisposable("x@mailinator.com"));
+  assert.ok(isDisposable("x@eu.yopmail.com"));
+  assert.ok(!isDisposable("x@gmail.com"));
+  assert.ok(!isDisposable("x@notmailinator.com"));
+});
