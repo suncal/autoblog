@@ -100,6 +100,19 @@ test("compass page embeds working browser code", () => {
   assert.doesNotThrow(() => new Function(js)); // parses
 });
 
+test("compass keeps one fresh snapshot per hour and prunes history past 8 days", async () => {
+  const env = { DB: d1() }, T = Date.parse("2026-11-12T12:00:00Z"), H = 3600e3;
+  const data = (at) => ({ coins: [row("BTC", 600, 0.1, 2, 5), row("ETH", 300, -0.2, -1, 8)], headAt: new Date(at).toISOString() });
+  assert.equal(await C.snapshot(env, { now: T - 9 * 864e5, data: data(T - 9 * 864e5) }), new Date(T - 9 * 864e5).toISOString());
+  assert.ok(await C.snapshot(env, { now: T - 2 * H, data: data(T - 2 * H) }));
+  assert.equal(await C.snapshot(env, { now: T - 2 * H + 30 * 60e3, data: data(T - 2 * H) }), null); // same hour
+  assert.equal(await C.snapshot(env, { now: T, data: data(T - 2 * H) }), null); // market data too old to record
+  assert.ok(await C.snapshot(env, { now: T, data: data(T - 10 * 60e3) })); // also prunes the 9-day-old row
+  const h = await C.historyData(env);
+  assert.deepEqual(h.rows.map((r) => r.at), [new Date(T - 2 * H).toISOString(), new Date(T).toISOString()]);
+  assert.ok(h.rows[1].s && h.rows[1].b); assert.deepEqual(h.rows[1].c[0], ["BTC", 5, 2, 0.1]);
+});
+
 import * as K from "../src/crypto.js";
 test("market data falls back to the last saved snapshot when every live source is down", async () => {
   const db = d1(); const env = { DB: db };

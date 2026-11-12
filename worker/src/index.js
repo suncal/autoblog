@@ -8,7 +8,7 @@ import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
-import { compassBody } from "./compass.js";
+import { compassBody, snapshot, historyData } from "./compass.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -2185,7 +2185,7 @@ async function handle(req, env, ctx) {
     }
     if (s.id === "cr" && rest === "bloom.json") {
       const cache = caches.default, key = new Request(url.origin + url.pathname + "?v=2");
-      ctx?.waitUntil?.(maybeCrawl(env).catch(() => {})); // backstop crawl; claims at most one run per 10 min
+      ctx?.waitUntil?.(maybeCrawl(env).catch(() => {}).then(() => snapshot(env)).catch(() => {})); // backstop crawl; claims at most one run per 10 min; then the hourly Compass snapshot
       const hit = await cache.match(key); if (hit) return hit;
       const data = await bloomData(env), age = !data.coins.length ? 0 : data.complete ? 300 : 60; // never cache an empty list
       const res = new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": age ? `public, max-age=${age}` : "no-store", "access-control-allow-origin": "*" } });
@@ -2195,6 +2195,10 @@ async function handle(req, env, ctx) {
     if (s.id === "cr" && rest === "bloom") {
       const base = siteBase(req, s);
       return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
+    if (s.id === "cr" && rest === "compass-history.json") {
+      const data = await historyData(env).catch(() => ({ rows: [] }));
+      return new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": "public, max-age=600", "access-control-allow-origin": "*" } });
     }
     if (s.id === "cr" && rest === "compass") {
       const base = siteBase(req, s);
@@ -2265,7 +2269,7 @@ export default {
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
     ctx.waitUntil(activatePending(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
-    ctx.waitUntil(crawlMarket(env).catch(() => {}));
+    ctx.waitUntil(crawlMarket(env).catch(() => {}).then(() => snapshot(env)).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };
