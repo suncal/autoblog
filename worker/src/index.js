@@ -1835,6 +1835,7 @@ async function adminEmails(req, env) {
 }
 
 const SOCIAL_LABEL = { x: "X", linkedin: "LinkedIn Page", facebook: "Facebook Page", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", telegram: "Telegram channel", pinterest: "Pinterest", stocktwits: "StockTwits" };
+const SOCIAL_GLYPH = { x: "X", linkedin: "in", facebook: "f", instagram: "IG", threads: "@", bluesky: "B", telegram: "T", pinterest: "P", stocktwits: "ST" };
 const SOCIAL_STATUS = [["queued", "Queued"], ["held", "Held"], ["failed", "Failed"], ["posted", "Posted"], ["skipped", "Skipped"]];
 async function adminSocial(req, env, msg = "", bad = false) {
   env = await withAccounts(env);
@@ -1844,28 +1845,37 @@ async function adminSocial(req, env, msg = "", bad = false) {
   const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
   const counts = Object.fromEntries((await qa(env, "SELECT status, COUNT(*) n FROM social_queue GROUP BY status")).map((r) => [r.status, r.n]));
   const rows = await qa(env, "SELECT q.*, p.title FROM social_queue q LEFT JOIN posts p ON p.id=q.post_id WHERE q.status=? ORDER BY q.id DESC LIMIT 150", status);
-  const chips = SOCIAL_STATUS.map(([t, l]) => `<a class="chip" href="/admin/social?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
+  const seg = SOCIAL_STATUS.map(([t, l]) => `<a href="/admin/social?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l}<span>${counts[t] || 0}</span></a>`).join("");
+  let liveN = 0, connN = 0;
   const cards = sites.map((s) => {
     const cfg = socialConfig(s);
-    const pfs = Object.keys(cfg.platforms).map((pf) => {
+    const keys = Object.keys(cfg.platforms);
+    let siteLive = 0;
+    const pfs = keys.map((pf) => {
       const pc = cfg.platforms[pf], has = !!creds(env, cfg, pf), live = isLive(env, cfg, pf);
       const row = accts[`${s.id}|${pf}`], st = accountStatus(row), app = missingApp(env, pf), base = "/admin/social", sp = `${esc(s.id)}/${pf}`;
-      const tag = live ? '<span class="tag ok">Live</span>' : !has ? '<span class="tag">Not connected</span>' : pc.on ? '<span class="tag warn">On · site paused</span>' : '<span class="tag">Off</span>';
-      const who = row?.pending ? `<span class="tag warn">${esc(st.text)}</span>` : row?.data ? `Connected as <b>${esc(row.account || pf)}</b>${st ? ` · <span class="tag ${st.state}">${esc(st.text)}</span>` : ""}` : has ? "Connected with a Worker secret" : app ? `Set ${esc(app)} first (SOCIAL_SETUP.md)` : "Not connected";
+      if (live) { siteLive++; liveN++; } if (has) connN++;
+      const tag = live ? '<span class="tag ok"><i class="soc-pulse"></i>Live</span>' : !has ? '<span class="tag">Not connected</span>' : pc.on ? '<span class="tag warn">Site paused</span>' : '<span class="tag">Off</span>';
+      const who = row?.pending ? `<span class="soc-st warn">${esc(st.text)}</span>`
+        : row?.data ? `<span class="soc-st ${st?.state || "ok"}">${esc(row.account || pf)}</span>${st && st.text.includes(" · ") ? `<span class="soc-sub">${esc(st.text.split(" · ").slice(1).join(" · "))}</span>` : ""}`
+        : has ? '<span class="soc-st ok">Worker secret</span>' : app ? `<span class="soc-sub">Needs ${esc(app)} · see SOCIAL_SETUP.md</span>` : '<span class="soc-sub">No account linked yet</span>';
       const conn = app && !FORM[pf] ? "" : row?.pending ? `<a class="b pri sm" href="${base}/pick/${sp}">Finish choosing</a>` : `<a class="b ${has ? "sec" : "pri"} sm" href="${base}/connect/${sp}">${row?.data ? "Reconnect" : "Connect"}</a>`;
-      const disc = row ? `<form class="il" method="post" action="${base}/disconnect/${sp}"><button class="b sec sm">Disconnect</button></form>` : "";
-      const btn = pc.on ? `<button class="b sec sm">Turn off</button>` : `<button class="b sec sm"${has ? "" : ' disabled title="Connect the account first"'}>Turn on</button>`;
-      return `<li class="row"><div><div class="meta"><b>${esc(SOCIAL_LABEL[pf] || pf)}</b> · ${tag}</div><p class="d">${who}</p></div><div class="acts">${conn}${disc}<form class="il" method="post" action="${base}/site/${sp}/${pc.on ? "off" : "on"}">${btn}</form></div></li>`;
+      const disc = row ? `<form class="il" method="post" action="${base}/disconnect/${sp}"><button class="b dng sm">Disconnect</button></form>` : "";
+      const name = esc(SOCIAL_LABEL[pf] || pf);
+      const sw = `<form class="il" method="post" action="${base}/site/${sp}/${pc.on ? "off" : "on"}"><button class="soc-sw" role="switch" aria-checked="${pc.on}" aria-label="${pc.on ? "Turn off" : "Turn on"} ${name}"${pc.on || has ? "" : ' disabled title="Connect the account first"'}><i></i></button></form>`;
+      return `<li class="soc-pf${live ? " is-live" : ""}"><div class="soc-pf-h"><span class="soc-gl" aria-hidden="true">${SOCIAL_GLYPH[pf] || name[0]}</span><div class="soc-pf-n"><b>${name}</b>${tag}</div>${sw}</div><div class="soc-who">${who}</div><div class="soc-acts">${conn}${disc}</div></li>`;
     }).join("");
     const kill = `<form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${cfg.enabled ? "off" : "on"}"><button class="b ${cfg.enabled ? "sec" : "pri"} sm">${cfg.enabled ? "Pause all posting" : "Allow posting"}</button></form>`;
-    return `<section class="card"><div class="card-h"><h2><i class="dot" style="background:${esc(s.accent)}"></i> ${esc(s.name)} ${cfg.enabled ? '<span class="tag ok">Posting allowed</span>' : '<span class="tag bad">Paused</span>'}</h2>${kill}</div><ul class="rows">${pfs}</ul></section>`;
+    return `<section class="card soc-site" style="--acc:${esc(s.accent)}"><header class="soc-site-h"><span class="soc-av" aria-hidden="true">${esc((s.name || s.id)[0])}</span><div class="soc-site-n"><h2>${esc(s.name)}</h2><p>${siteLive} of ${keys.length} platforms live · ${cfg.enabled ? '<span class="soc-st ok">Posting allowed</span>' : '<span class="soc-st bad">Paused</span>'}</p></div>${kill}</header><ul class="soc-pfs">${pfs}</ul></section>`;
   }).join("");
   const list = rows.map((r) => { const s = byId[r.site] || { name: r.site, accent: "#888" }; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · ${esc(SOCIAL_LABEL[r.platform] || r.platform)} · ${esc(ago(r.posted_at || r.tried_at || r.created_at))}${r.attempts ? ` · ${r.attempts}/${MAX_ATTEMPTS} tries` : ""}</div>
-<a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b sec sm">Skip</button></form>` : ""}</div></li>`; }).join("");
+<a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b dng sm">Skip</button></form>` : ""}</div></li>`; }).join("");
   const retryAll = status === "failed" && counts.failed ? `<form class="il" method="post" action="/admin/social/retry-failed"><button class="b sec sm">Retry all failed</button></form>` : "";
-  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<p class="note info"><b>Everything starts off.</b> A platform posts only when its site allows posting, the account is connected, and the platform is turned on. Connect opens the platform's own login page; tokens are stored encrypted and renew automatically where the platform allows. Published stories queue one post per live platform; the 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p>`;
+  const stats = `<div class="stats soc-stats">${stat("Live platforms", liveN, `${connN} connected`)}${stat("Queued", counts.queued || 0, "waiting to send", "/admin/social?status=queued")}${stat("Held for review", counts.held || 0, "finance language check", "/admin/social?status=held")}${stat("Posted", counts.posted || 0, counts.failed ? `${counts.failed} failed` : "no failures", "/admin/social?status=posted")}</div>`;
+  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<details class="soc-how"><summary><b>How posting works</b><span>Everything starts off. Three switches must be on.</span></summary><ol><li><b>Site allows posting.</b> The pause button on each site stops all its platforms at once.</li><li><b>Account connected.</b> Connect opens the platform's own login page. Tokens are stored encrypted and renew automatically where the platform allows.</li><li><b>Platform turned on.</b> The switch on each platform tile.</li></ol><p>Published stories queue one post per live platform. The 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p></details>`;
+  const queue = `<section class="card soc-q"><header class="soc-q-h"><h2>Post queue</h2><nav class="soc-seg" aria-label="Filter by status">${seg}</nav>${retryAll}</header>${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section>`;
   return adminShell(env, "/admin/social", "Social", "Automatic posts to X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Telegram, Pinterest and StockTwits.",
-    `${note}<nav class="chips">${chips}</nav><section class="card">${retryAll ? `<div class="card-h"><span></span>${retryAll}</div>` : ""}${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section><div class="sgrid">${cards}</div>`);
+    `<div class="soc">${note}${stats}${queue}<h2 class="soc-sec">Accounts by site</h2><div class="soc-sites">${cards}</div></div>`);
 }
 async function setSocial(env, siteId, fn) {
   const s = await getSite(env, siteId);
