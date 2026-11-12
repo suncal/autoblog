@@ -7,6 +7,7 @@ import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
 import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
+import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES } from "./coins.js";
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
 import { compassBody, snapshot, historyData } from "./compass.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
@@ -392,8 +393,10 @@ async function coinPage(req, env, s, base, c) {
   const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => re.test(coinText(r))).slice(0, 60);
   const dek = `${name} (${sym}) news from ${s.name}: every story that names ${name}, with sources on each one.`;
   const list = storyList(req, s, base, rows, name);
-  const head = collectionLd(s, base, `${base}/${slug}`, `${name} news`, dek, rows);
-  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
+  let st = null; try { const j = await (await edgeCached(req, `coin/${sym}`, 300, () => coinStats(sym))).json(); st = j && !j.error ? j : null; } catch (e) { st = null; }
+  const faq = coinFaq({ name, sym, blurb, st, base }), panel = coinPanel({ esc, base, name, sym, st, faq });
+  const head = collectionLd(s, base, `${base}/${slug}`, `${name} news`, dek, rows) + faqLd(faq, `${base}/${slug}`);
+  return { dek: `${name} (${sym}) price, chart, market cap and news from ${s.name}, with a source on every figure.`, thin: !st && rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym}) price and news</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p>${panel.top}<h2 class="kick">${esc(name)} news</h2>${list}${panel.faq}${panel.script}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
 
 async function stockPage(req, env, s, base, c) {
@@ -421,8 +424,8 @@ function aboutPage(s, base) {
 <p><b>How a story gets made.</b> We only write a story once at least three independent publishers have reported it. Drafts are written with AI assistance from those reports, then checked by automated gates for accuracy against the sources, originality and readability. The editor reviews every story a gate flags before it runs, and every figure links to the source it came from.</p>
 ${s.editor ? `<p><b>Who runs it.</b> ${esc(s.name)} News is run by one independent editor who writes as <a href="${b}/editor">${esc(s.editor)}</a>, a pen name. There's no staff of different writers behind the bylines.</p>` : ""}
 <p><b>Corrections.</b> Spotted an error? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. We fix mistakes openly and note the change in the story's update log.</p>
-<p><b>Work with us.</b> <a href="${b}/contribute">Submit an article or story tip</a>, or <a href="${b}/advertise">ask about advertising</a>. Sponsored placements are always labeled as ads.</p></div>
-<p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
+<p><b>Work with us.</b> <a href="${b}/contribute">Submit an article or story tip</a>, or <a href="${b}/advertise">ask about advertising</a>. Sponsored placements are always labeled as ads. Read our <a href="${b}/editorial-policy">editorial policy</a>, <a href="${b}/ads-disclosure">advertising disclosure</a> and <a href="${b}/risk-disclaimer">risk disclaimer</a>.</p></div>
+<p><a href="${b}/">Back to the news</a> · <a href="${b}/editorial-policy">Editorial policy</a> · <a href="${b}/privacy">Privacy</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
 }
 function privacyPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
@@ -447,6 +450,46 @@ function termsPage(s, base) {
 <p><b>Links.</b> We link to other publishers so you can check our sources. We don't control those sites.</p>
 <p><b>Changes.</b> We may update these terms; the current version always lives on this page.</p></div>
 <p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a></p></main>${footer(s, base)}`;
+}
+// Trust pages: how stories are made and checked, how ads work, and what the market data can and can't tell you.
+const trustNav = (b, here) => [["editorial-policy", "Editorial policy"], ["ads-disclosure", "Advertising disclosure"], ["risk-disclaimer", "Risk disclaimer"], ["about", "About"], ["terms", "Terms"]].filter(([p]) => p !== here).map(([p, t]) => `<a href="${b}/${p}">${t}</a>`).join(" · ");
+const MKT = { cr: "crypto", ld: "stocks and options", ps: "stocks" };
+function editorialPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base), mkt = MKT[s.id];
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Editorial policy</h1><p class="dek">How ${esc(s.name)} News decides what to cover, how stories are written and checked, and how we handle mistakes and conflicts of interest.</p>
+<div class="method"><p><b>What we publish.</b> We write a story only after at least three independent publishers have reported it. We don't run single-source scoops, rumours or anonymous social posts as news.</p>
+<p><b>How a story is written.</b> Drafts are written with AI assistance from those source reports. Every figure, quote and claim must trace back to a named source, and every figure links to the source it came from.</p>
+<p><b>How a story is checked.</b> Before anything runs, automated gates check the draft against its sources for accuracy, and check it for originality and readability. The editor reviews every story a gate flags before it runs. A story that fails a gate doesn't publish until it's fixed or dropped.</p>
+<p><b>Rules for AI use.</b> AI drafts; it is never the source. It may not invent facts, quotes, figures or people, and anything it adds that isn't in the sources is cut. We don't use AI-generated images to depict real events or real people.</p>
+${s.editor ? `<p><b>Who is accountable.</b> ${esc(s.name)} News is run by one independent editor who writes as <a href="${b}/editor">${esc(s.editor)}</a>, a pen name. The editor is responsible for everything we publish.</p>` : ""}
+<p><b>Conflicts of interest.</b> Advertisers, sponsors and contributors never see, approve or shape a story before it runs, and paying us doesn't buy coverage. ${mkt ? `We don't accept payment, tokens or gifts in exchange for coverage of any ${mkt === "crypto" ? "coin, token or project" : "company"}.` : "We don't accept payment or gifts in exchange for coverage."}</p>
+${mkt ? `<p><b>Holdings.</b> The editor doesn't trade ${mkt === "crypto" ? "a coin or token" : "a security"} in the 48 hours before or after writing about it. If the editor holds an asset named in a story, the story says so.</p>
+<p><b>No calls, no predictions.</b> We report what happened and what sources say. We don't make price predictions or tell anyone to buy, sell or hold.</p>` : ""}
+<p><b>Corrections.</b> Spotted an error? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. We fix mistakes openly: the story is corrected and the change is noted in its update log with the date. We don't silently delete or rewrite stories.</p>
+<p><b>Contributed articles.</b> Submitted articles go through the same checks and the same sourcing rules, and they are clearly labeled with the contributor's name.</p></div>
+<p>${trustNav(b, "editorial-policy")}</p></main>${footer(s, base)}`;
+}
+function adsPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Advertising disclosure</h1><p class="dek">How ${esc(s.name)} News makes money, and how we keep that away from the news.</p>
+<div class="method"><p><b>How we're paid.</b> ${esc(s.name)} News is funded by advertising. Reading it is free.</p>
+<p><b>Every ad is labeled.</b> Sponsored placements are always marked as ads, and promotions for our own products and newsletter are marked as house ads. Nothing paid is ever made to look like a news story.</p>
+<p><b>Ads never shape the news.</b> Advertisers don't see, approve or influence stories before or after they run. Buying an ad doesn't buy coverage, and it doesn't stop it either. The editor decides what runs using the same sourcing rules for everyone.</p>
+<p><b>What we won't advertise.</b> We turn down ads that promise guaranteed returns, ads for products we can't verify, and ads that pretend to be news.</p>
+<p><b>Sponsored content.</b> If we ever publish an article an advertiser paid for, it will be labeled "Sponsored" at the top and kept out of the news feed.</p>
+<p><b>Questions.</b> To advertise, see <a href="${b}/advertise">advertise with us</a>. To report an ad that looks unlabeled or misleading, email <a href="mailto:${esc(mail)}">${esc(mail)}</a>.</p></div>
+<p>${trustNav(b, "ads-disclosure")}</p></main>${footer(s, base)}`;
+}
+function riskPage(s, base) {
+  const b = esc(base), cr = s.id === "cr", asset = cr ? "crypto assets" : MKT[s.id] || "investments";
+  const src = cr ? `Prices, charts, market caps and supply figures come from third-party sources, including <a href="https://www.kraken.com/prices" rel="nofollow noopener" target="_blank">Kraken</a>, <a href="https://exchange.coinbase.com/" rel="nofollow noopener" target="_blank">Coinbase Exchange</a> and <a href="https://www.coinlore.com/" rel="nofollow noopener" target="_blank">CoinLore</a>. Each page names the source and time of its data.` : "Market data comes from third-party sources named on each page.";
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Risk disclaimer</h1><p class="dek">Please read this before acting on anything you read on ${esc(s.name)}.</p>
+<div class="method"><p><b>Not financial advice.</b> ${esc(s.name)} News reports the news. Nothing here is investment, financial, legal or tax advice, and nothing is a recommendation to buy, sell or hold anything. We don't make price predictions.</p>
+<p><b>You can lose money.</b> ${cr ? "Crypto assets are highly volatile. Prices can fall sharply in minutes, and you can lose everything you put in. Many tokens have failed completely. Crypto is often not protected the way bank deposits or brokerage accounts are." : `The value of ${asset} can go down as well as up, and you can lose some or all of what you invest.`}</p>
+<p><b>Data can be late or wrong.</b> ${src} That data may be delayed, incomplete or wrong, and exchanges quote their own prices and fees. Don't rely on it for trading.</p>
+<p><b>Past moves don't predict future ones.</b> Charts, all-time highs and percentage changes describe the past only.</p>
+<p><b>Do your own research.</b> Before you invest, check primary sources and consider speaking with a licensed financial adviser who knows your situation.</p></div>
+<p>${trustNav(b, "risk-disclaimer")}</p></main>${footer(s, base)}`;
 }
 const AD_GROUPS = [
   ["Display", "Banners that sit on our pages, sold by the week or by impressions.", [
@@ -534,7 +577,7 @@ function footer(s, base) {
 function cdFooter(s, base, mail) {
   const b = esc(base), beat = esc(s.beat || "news");
   const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`).join("");
-  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
+  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/editorial-policy">Editorial policy</a><a href="${b}/ads-disclosure">Advertising disclosure</a><a href="${b}/risk-disclaimer">Risk disclaimer</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 // Newsletter card; the preview shows real recent headlines, nothing invented.
 const nlForm = (s, id, h, p, heads = [], o = {}) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s, "Subscribe", o)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
@@ -2192,6 +2235,11 @@ async function handle(req, env, ctx) {
       if (age) ctx?.waitUntil?.(cache.put(key, res.clone()));
       return res;
     }
+    if (s.id === "cr" && rest === "coin-chart.json") {
+      const sym = String(url.searchParams.get("s") || "").toUpperCase(), r = String(url.searchParams.get("r") || "").toLowerCase();
+      if (!COINS.some((c) => c[0] === sym) || !CHART_RANGES[r]) return new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } });
+      return edgeCached(req, `cc/${sym}/${r}`, CHART_RANGES[r][2], () => coinChart(sym, r));
+    }
     if (s.id === "cr" && rest === "bloom") {
       const base = siteBase(req, s);
       return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
@@ -2217,12 +2265,12 @@ async function handle(req, env, ctx) {
       if (m?.url) return Response.redirect(m.url, 302);
       if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
-    const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
+    const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`], "editorial-policy": [editorialPage, `Editorial policy | ${s.name}`, `How ${s.name} News sources, writes, checks and corrects its stories, and how it handles AI and conflicts of interest.`], "ads-disclosure": [adsPage, `Advertising disclosure | ${s.name}`, `How ${s.name} News is funded and how ads are labeled and kept apart from the news.`], "risk-disclaimer": [riskPage, `Risk disclaimer | ${s.name}`, `${s.name} News is not financial advice. Read the risks before acting on anything here.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const stk = s.id === "ld" && STK_CO.find((c) => c[2] === rest);
     if (stk) { const base = siteBase(req, s), sp = await stockPage(req, env, s, base, stk); return html(shell({ s, title: `${stk[1]} (${stk[0]}) stock news | ${s.name}`, desc: sp.dek, canonical: `${base}/${rest}`, head: sp.head, body: sp.body, noindex: !indexable(s) || sp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const coin = s.id === "cr" && COINS.find((c) => c[2] === rest);
-    if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) price, chart and news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const desk = deskByslug(s, rest);
     if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, ...(await deskPage(req, env, s, base, desk[0])), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "advertise") { const base = siteBase(req, s); return html(shell({ s, title: `Advertise with ${s.name}`, desc: `Display, sponsored content and newsletter advertising on ${s.name}.`, canonical: `${base}/advertise`, body: await advertisePage(s, base, env), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
