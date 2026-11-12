@@ -1579,13 +1579,15 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 }
 
 const CONFIRM_CAP = 60; // per site, per hour
+const REMIND_AFTER = () => new Date(Date.now() - 2 * 864e5).toISOString();
+const REMIND_UNTIL = () => new Date(Date.now() - 7 * 864e5).toISOString();
 const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
-const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND confirm_sent_at>?", s.id, hourAgo()))?.n || 0) >= CONFIRM_CAP;
+const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND (confirm_sent_at>? OR remind_sent_at>?)", s.id, hourAgo(), hourAgo()))?.n || 0) >= CONFIRM_CAP;
 
-async function sendConfirm(env, s, row) {
-  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`);
+async function sendConfirm(env, s, row, reminder = false) {
+  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`, reminder);
   await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
-  await env.DB.prepare("UPDATE subscribers SET confirm_sent_at=? WHERE rowid=?").bind(now(), row.id).run();
+  await env.DB.prepare(`UPDATE subscribers SET ${reminder ? "remind_sent_at" : "confirm_sent_at"}=? WHERE rowid=?`).bind(now(), row.id).run();
 }
 
 async function startSignup(env, s, email, { source, post, topic }) {
@@ -1593,7 +1595,7 @@ async function startSignup(env, s, email, { source, post, topic }) {
   if (row?.status === "active" || row?.confirm_sent_at > hourAgo()) return;
   let id = row?.id;
   if (row) {
-    await env.DB.prepare("UPDATE subscribers SET status='pending', source=?, source_post=?, topic=COALESCE(?,topic), confirm_sent_at=NULL WHERE rowid=?").bind(source, post, topic, id).run();
+    await env.DB.prepare("UPDATE subscribers SET status='pending', source=?, source_post=?, topic=COALESCE(?,topic), confirm_sent_at=NULL, remind_sent_at=NULL WHERE rowid=?").bind(source, post, topic, id).run();
   } else {
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic) VALUES (?,?,?,'pending',?,?,?)").bind(s.id, email, now(), source, post, topic).run();
     if (!ins.meta?.changes) return;
@@ -1611,6 +1613,12 @@ async function sendPendingConfirms(env) {
     for (const r of rows) {
       if (await confirmCapped(env, s)) break;
       await sendConfirm(env, s, r).catch(() => {});
+    }
+    // One reminder, 48h after the first email, only for signups under a week old.
+    const due = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND remind_sent_at IS NULL AND confirm_sent_at<? AND confirm_sent_at>? ORDER BY rowid LIMIT 50", s.id, REMIND_AFTER(), REMIND_UNTIL());
+    for (const r of due) {
+      if (await confirmCapped(env, s)) break;
+      await sendConfirm(env, s, r, true).catch(() => {});
     }
   }
 }

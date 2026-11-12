@@ -40,3 +40,6 @@ ALTER TABLE subscribers ADD COLUMN source_post INTEGER;
 ALTER TABLE subscribers ADD COLUMN topic TEXT;
 ALTER TABLE subscribers ADD COLUMN confirmed_at TEXT;
 ALTER TABLE subscribers ADD COLUMN confirm_sent_at TEXT;
+
+-- One confirm reminder after 48h
+ALTER TABLE subscribers ADD COLUMN remind_sent_at TEXT;

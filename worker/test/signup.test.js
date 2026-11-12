@@ -72,3 +72,14 @@ test("confirmation email has the link, postal address and an opt-out line", () =
   assert.ok(e.text.includes("confirm?u=1&t=abc"));
   for (const b of [e.html, e.text]) { assert.ok(b.includes("1 Main St")); assert.ok(b.includes("ignore this email")); }
 });
+
+test("reminder email says it is a reminder and the only one, with the same link", () => {
+  const s = { id: "ps", name: "PaySums", accent: "#123456", postal_address: "1 Main St" };
+  const first = confirmEmail(s, "https://paysums.com/news/confirm?u=1&t=abc");
+  const r = confirmEmail(s, "https://paysums.com/news/confirm?u=1&t=abc", true);
+  assert.ok(r.subject.startsWith("Reminder:"));
+  assert.ok(!first.subject.startsWith("Reminder:"));
+  for (const b of [r.html, r.text]) { assert.ok(b.includes("only reminder")); assert.ok(b.includes("1 Main St")); }
+  assert.ok(r.html.includes("confirm?u=1&amp;t=abc"));
+  assert.ok(first.text.includes("one reminder at most"));
+});
