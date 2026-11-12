@@ -2,7 +2,7 @@
 // Heavy work (feeds, clustering, QC) runs in pipeline/cycle.py on GitHub Actions.
 import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
-import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
+import { publishSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
 import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
@@ -833,8 +833,9 @@ async function distribute(req, env, id) {
   try { await kwRepair(env, id); } catch {}
   const s = await getSite(env, post.site);
   if (!indexable(s)) return logDist(env, id, "all", "waiting", "No domain set (base_url empty), so nothing was pinged.");
-  // Social: queues rows only for platforms that are switched on with credentials; the cron posts them.
-  try { await enqueueSocial(env, s, post); } catch {}
+  // Social: queues rows only for platforms that are switched on with credentials, then posts them now
+  // (within each platform's gap and daily cap); whatever can't go now is picked up by the cron.
+  try { await publishSocial(env, s, post); } catch {}
   const base = siteBase(req, s), url = `${base}/${post.slug}`, host = new URL(base).host;
   const key = await indexNowKey(env);
   const jobs = [
