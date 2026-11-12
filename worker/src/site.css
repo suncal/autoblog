@@ -634,3 +634,18 @@ a.tk-l:hover{color:#f5dc96}
 .sad.tall{top:85px}
 /* Short windows: a rail taller than the space under the header would be clipped while stuck, so let it scroll instead. */
 @media(max-height:800px){.rail nav,.sad.tall{position:static}}
+/* Coin pages: chart, key stats, converter, FAQ */
+.cc{margin:22px 0 0;padding:14px 16px 12px;border:1px solid var(--s-line);border-radius:8px;background:var(--s-bg);--cl:#16a34a}.cc.dn{--cl:#dc2626}
+.cc-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.coin .cc .kick,.coin .cs .kick,.coin .cv .kick{border:0;padding:0;margin:0;font-size:16px}
+.cc-r{display:inline-flex;border:1px solid var(--s-line);border-radius:6px;overflow:hidden}.cc-r button{font:600 12px 'IBM Plex Mono',monospace;padding:6px 11px;border:0;border-left:1px solid var(--s-line);background:var(--s-bg);color:var(--s-mut);cursor:pointer;min-height:32px}.cc-r button:first-child{border-left:0}.cc-r button[aria-pressed=true]{background:var(--s-ink);color:var(--s-bg)}
+.cc-ch{margin:10px 0 6px;font:500 13px 'IBM Plex Mono',monospace;color:var(--s-mut);min-height:20px}.cc-ch b{font-size:20px;color:var(--s-ink);margin-right:4px}.cc-ch i{font-style:normal;margin-right:6px}.cc-ch i.up{color:#16a34a}.cc-ch i.dn{color:#dc2626}.cc-ch span{font:12px 'Public Sans',sans-serif}
+.cc-box{position:relative;height:240px}.cc-box svg{display:block;width:100%;height:100%;touch-action:pan-y;cursor:crosshair}.cc.ld .cc-box{opacity:.45;transition:opacity .2s}
+.cc-a{fill:var(--cl);fill-opacity:.1}.cc-l{fill:none;stroke:var(--cl);stroke-width:2;stroke-linejoin:round}.cc-x{stroke:var(--s-mut);stroke-width:1;stroke-dasharray:3 3}
+.cc-tip{position:absolute;pointer-events:none;padding:5px 8px;border-radius:5px;background:var(--s-ink);color:var(--s-bg);font:11.5px 'Public Sans',sans-serif;white-space:nowrap;display:flex;flex-direction:column}.cc-tip[hidden]{display:none}.cc-tip b{font:600 13px 'IBM Plex Mono',monospace}
+.coin-g{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin:16px 0 0;align-items:start}
+.cs,.cv{border:1px solid var(--s-line);border-radius:8px;padding:14px 16px;background:var(--s-soft)}
+.cs dl{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;margin:8px 0 0}.cs dl>div{padding:9px 0;border-bottom:1px solid var(--s-line)}.cs dt{font:12px 'Public Sans',sans-serif;color:var(--s-mut)}.cs dd{margin:3px 0 0;font:600 15px 'IBM Plex Mono',monospace;color:var(--s-ink)}.cs dd small{display:block;margin-top:2px;font:11.5px 'Public Sans',sans-serif;color:var(--s-mut)}
+.cs .mo-bar{background:var(--s-line)}.cs-ch{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}.cs i{font-style:normal}.cs i.up{color:#16a34a}.cs i.dn{color:#dc2626}
+.cv-row{display:flex;align-items:center;gap:8px;margin:10px 0 0}.cv-row label{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font:600 12px 'IBM Plex Mono',monospace;color:var(--s-mut)}.cv-row input{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--s-line);border-radius:6px;background:var(--s-bg);color:var(--s-ink);font:500 16px 'IBM Plex Mono',monospace}.cv-eq{font:600 18px 'IBM Plex Mono',monospace;color:var(--s-mut);padding-top:18px}
+.faq{margin:30px 0 0}.faq details{border-bottom:1px solid var(--s-line);padding:12px 0}.faq summary{cursor:pointer;font:650 16px 'Public Sans',sans-serif;color:var(--s-ink)}.faq details p{margin:8px 0 0;font:16px/1.6 'Source Serif 4',Georgia,serif}
+@media (max-width:640px){.coin-g{grid-template-columns:1fr}.cs dl{grid-template-columns:1fr}.cc{padding:12px}.cc-box{height:200px}.cc-r button{padding:6px 10px}}
