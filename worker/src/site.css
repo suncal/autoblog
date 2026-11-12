@@ -661,3 +661,9 @@ a.tk-l:hover{color:#f5dc96}
 .op-pitch{background:var(--s-soft);border:1px solid var(--s-line);border-radius:6px;padding:18px 20px;margin:24px 0}.op-pitch p{margin:6px 0 12px;line-height:1.5}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chip.op{color:#ffcf7a;background:#3a2a0e}}
 :root[data-theme="dark"] .chip.op{color:#ffcf7a;background:#3a2a0e}
+.fol{margin:22px 0 0;padding:16px 18px;border:1px solid var(--s-line);border-radius:12px}
+.fol b{font:700 15px 'Public Sans',sans-serif}
+.fol p{margin:4px 0 0;color:var(--s-mut);font-size:14px}
+.fol .share{margin:10px 0 0}
+.nl-fol{margin-top:6px}
+.nl-fol a{color:inherit;text-decoration:underline}
