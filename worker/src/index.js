@@ -6,6 +6,7 @@ import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, M
 import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
+import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -193,9 +194,9 @@ function header(s, base) {
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 function cdHeader(s, base, day) {
   const b = esc(base);
-  const links = [["Latest", `${b}/`], ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ["Write for us", `${b}/contribute`]];
+  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
-  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
+  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
 }
 // Topic desks per site. A story goes to the first desk whose pattern matches its title or tags; the last desk is the fallback.
 const DESKS = {
@@ -711,6 +712,7 @@ async function renderSitemap(req, env, only) {
     urls.push(`<url><loc>${esc(base)}/</loc></url>`);
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
+    if (s.id === "cr") for (const t of ["prices", "convert", "learn"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
@@ -2152,6 +2154,19 @@ async function handle(req, env, ctx) {
       const base = siteBase(req, s), tp = await topicPage(req, env, s, base, tm[1]);
       if (!tp) return html(shell({ s, title: "Topic not found", body: `${header(s, base)}<main class="idx"><h1>Topic not found</h1><p><a href="${esc(base)}/">See the latest news</a></p></main>`, noindex: true }), 404);
       return html(shell({ s, title: `${tp.name} news | ${s.name}`, desc: tp.desc, canonical: `${base}/topic/${tm[1]}`, head: collectionLd(s, base, `${base}/topic/${tm[1]}`, `${tp.name} news`, tp.desc, tp.rows), body: tp.body, noindex: !indexable(s) || tp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+    }
+    if (rest === "search") {
+      const base = siteBase(req, s), q = (url.searchParams.get("q") || "").trim().slice(0, 80);
+      const rows = q ? await searchRows(env, s.id, q) : [];
+      return html(shell({ s, title: q ? `${q} — search | ${s.name}` : `Search | ${s.name}`, desc: `Search ${s.name} News.`, noindex: true, body: `${header(s, base)}${searchBody({ esc, base, q, rows, when: (d) => fmtET(d) })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { "x-robots-tag": "noindex" });
+    }
+    if (s.id === "cr" && (rest === "prices" || rest === "convert" || rest === "learn")) {
+      const base = siteBase(req, s), canonical = `${base}/${rest}`;
+      const local = Object.fromEntries(COINS.map((c) => [c[0].toLowerCase(), c[2]]));
+      const page = rest === "learn" ? { title: `Crypto glossary: ${s.name} Learn`, desc: "Plain-English definitions of the crypto terms in the news, from airdrops and ETFs to staking and stablecoins.", head: learnLd(s, base), main: learnBody({ esc, base, s }) }
+        : rest === "prices" ? { title: `Crypto prices today: top 100 coins by market cap | ${s.name}`, desc: "Live prices for the 100 largest cryptocurrencies, with 1h, 24h and 7-day moves, market cap, volume and 7-day charts.", main: pricesBody({ esc, base, md: await marketData(), local }) }
+        : { title: `Crypto to USD converter | ${s.name}`, desc: "Convert bitcoin, ether and the top 100 cryptocurrencies to US dollars and back at the latest price.", main: convertBody({ esc, base, md: await marketData() }) };
+      return html(shell({ s, title: page.title, desc: page.desc, canonical, head: page.head || "", noindex: !indexable(s), body: `${header(s, base)}${page.main}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=60" });
     }
     if (rest === "guide") {
       const base = siteBase(req, s), m = MAGNETS[s.id];
