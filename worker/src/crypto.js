@@ -1,7 +1,8 @@
 // CryptoBorne reader tools: live prices table, converter, glossary and search.
 // Market data comes from CoinGecko's public API, fetched server-side and cached at the edge for 3 minutes.
 // CoinGecko throttles Cloudflare's shared IPs, so CoinPaprika's public API is the fallback; the page names whichever source was used.
-// Nothing here is invented: if both are unreachable the pages say so instead of showing stale or made-up numbers.
+// CoinLore (the source behind Market Bloom) is the third live source. Every good fetch is saved to D1, so if all three
+// are down the pages show the last real prices with the time they were taken; nothing is ever invented.
 
 const CG = "https://api.coingecko.com/api/v3";
 const CP = "https://api.coinpaprika.com/v1";
@@ -34,7 +35,43 @@ function pGlobal(g, coins) {
   return { total_market_cap: { usd: g.market_cap_usd }, total_volume: { usd: g.volume_24h_usd }, market_cap_change_percentage_24h_usd: g.market_cap_change_24h, market_cap_percentage: { btc: g.bitcoin_dominance_percentage, eth: eth?.market_cap ? (eth.market_cap / g.market_cap_usd) * 100 : null }, active_cryptocurrencies: g.cryptocurrencies_number };
 }
 
-export async function marketData() {
+const CL = "https://api.coinlore.net/api";
+const f = (v) => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+// CoinLore -> the same field names (no logos or sparkline in this source).
+async function coinlore() {
+  const [t, g] = await Promise.all([cached(`${CL}/tickers/?start=0&limit=100`), cached(`${CL}/global/`).catch(() => null)]);
+  const rows = t?.data;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const coins = rows.map((c) => ({ id: c.nameid, symbol: c.symbol, name: c.name, market_cap_rank: +c.rank || null, image: "", current_price: f(c.price_usd), market_cap: f(c.market_cap_usd), total_volume: f(c.volume24), price_change_percentage_1h_in_currency: f(c.percent_change_1h), price_change_percentage_24h_in_currency: f(c.percent_change_24h), price_change_percentage_7d_in_currency: f(c.percent_change_7d), price_change_percentage_24h: f(c.percent_change_24h) }));
+  const x = Array.isArray(g) ? g[0] : null;
+  const global = x ? { total_market_cap: { usd: f(x.total_mcap) }, total_volume: { usd: f(x.total_volume) }, market_cap_change_percentage_24h_usd: f(x.mcap_change), market_cap_percentage: { btc: f(x.btc_d), eth: f(x.eth_d) } } : null;
+  return { coins, global, at: new Date(), src: "coinlore" };
+}
+
+const SNAP = "CREATE TABLE IF NOT EXISTS mkt_last (id INTEGER PRIMARY KEY, at TEXT, src TEXT, data TEXT)";
+async function saveSnap(env, md) {
+  if (!env?.DB) return;
+  const coins = md.coins.map(({ sparkline_in_7d, ...c }) => c); // the sparkline is the bulk of the payload
+  await env.DB.prepare(SNAP).run();
+  await env.DB.prepare("INSERT INTO mkt_last (id,at,src,data) VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET at=excluded.at,src=excluded.src,data=excluded.data").bind(md.at.toISOString(), md.src, JSON.stringify({ coins, global: md.global })).run();
+}
+async function loadSnap(env) {
+  if (!env?.DB) return null;
+  await env.DB.prepare(SNAP).run();
+  const r = await env.DB.prepare("SELECT at,src,data FROM mkt_last WHERE id=1").first();
+  if (!r) return null;
+  const d = JSON.parse(r.data);
+  return d.coins?.length ? { coins: d.coins, global: d.global, at: new Date(r.at), src: r.src, stale: true } : null;
+}
+
+// Live sources in order, then the last saved snapshot. `env` is optional (tests and callers without D1).
+export async function marketData(env, { live = liveData } = {}) {
+  const md = await live().catch(() => null);
+  if (md?.coins?.length) { await saveSnap(env, md).catch(() => {}); return md; }
+  return (await loadSnap(env).catch(() => null)) || { coins: null, global: null, at: new Date(), src: null };
+}
+
+async function liveData() {
   const [coins, global] = await Promise.all([
     cached(`${CG}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=true&price_change_percentage=1h,24h,7d`).catch(() => null),
     cached(`${CG}/global`).catch(() => null),
@@ -43,8 +80,7 @@ export async function marketData() {
     const gl = global?.data || pGlobal(await cached(`${CP}/global`).catch(() => null), coins);
     return { coins, global: gl, at: new Date(), src: "coingecko" };
   }
-  const p = await paprika().catch(() => null);
-  return p || { coins: null, global: null, at: new Date(), src: null };
+  return (await paprika().catch(() => null)) || (await coinlore().catch(() => null));
 }
 
 export const usd = (n) => {
@@ -76,19 +112,19 @@ export function globalStrip(g, esc) {
   return `<dl class="gstrip"><div><dt>Total market cap</dt><dd>${big(cap)}${ch != null ? ` <i class="${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%</i>` : ""}</dd></div><div><dt>24h volume</dt><dd>${big(vol)}</dd></div><div><dt>BTC dominance</dt><dd>${dom.btc != null ? dom.btc.toFixed(1) + "%" : "—"}</dd></div><div><dt>ETH dominance</dt><dd>${dom.eth != null ? dom.eth.toFixed(1) + "%" : "—"}</dd></div><div><dt>Coins tracked</dt><dd>${g.active_cryptocurrencies ? Number(g.active_cryptocurrencies).toLocaleString("en-US") : "—"}</dd></div></dl>`;
 }
 
-const SRC = { coingecko: ["CoinGecko", "https://www.coingecko.com/"], coinpaprika: ["CoinPaprika", "https://coinpaprika.com/"] };
-const ATTR = (at, src) => { const [n, u] = SRC[src] || SRC.coingecko; return `<p class="tool-src">Market data: <a href="${u}" rel="noopener" target="_blank">${n}</a>, refreshed every 3 minutes, last updated ${stamp(at)}. Prices are indicative, not trading quotes, and nothing here is investment advice.</p>`; };
+const SRC = { coingecko: ["CoinGecko", "https://www.coingecko.com/"], coinpaprika: ["CoinPaprika", "https://coinpaprika.com/"], coinlore: ["CoinLore", "https://www.coinlore.com/"] };
+const ATTR = (at, src, stale) => { const [n, u] = SRC[src] || SRC.coingecko; return `<p class="tool-src">Market data: <a href="${u}" rel="noopener" target="_blank">${n}</a>, ${stale ? `last saved ${at.toISOString().slice(0, 10)} ${stamp(at)}. Our live price sources are slow to respond, so these are the most recent prices we have; the page refreshes them automatically` : `refreshed every 3 minutes, last updated ${stamp(at)}`}. Prices are indicative, not trading quotes, and nothing here is investment advice.</p>`; };
 
 // /prices — top 100 by market cap. `local` maps CoinGecko symbols to our own coin pages.
 export function pricesBody({ esc, base, md, local }) {
   if (!md.coins) return `<main class="idx tool"><h1>Crypto prices today</h1>${DOWN(esc, base)}</main>`;
   const rows = md.coins.map((c) => {
     const slug = local[c.symbol?.toLowerCase()];
-    const name = `<img src="${esc(c.image)}" alt="" width="20" height="20" loading="lazy"><b>${esc(c.name)}</b><small>${esc(String(c.symbol).toUpperCase())}</small>`;
+    const name = `${c.image ? `<img src="${esc(c.image)}" alt="" width="20" height="20" loading="lazy">` : ""}<b>${esc(c.name)}</b><small>${esc(String(c.symbol).toUpperCase())}</small>`;
     return `<tr data-n="${esc(`${c.name} ${c.symbol}`.toLowerCase())}"><td class="rk" data-v="${c.market_cap_rank ?? 999}">${c.market_cap_rank ?? "—"}</td><td class="cn">${slug ? `<a href="${esc(base)}/${slug}">${name}</a>` : name}</td><td class="pr" data-v="${c.current_price ?? 0}">${usd(c.current_price)}</td>${pct(c.price_change_percentage_1h_in_currency)}${pct(c.price_change_percentage_24h_in_currency ?? c.price_change_percentage_24h)}${pct(c.price_change_percentage_7d_in_currency)}<td class="mc" data-v="${c.market_cap ?? 0}">${big(c.market_cap)}</td><td class="vo" data-v="${c.total_volume ?? 0}">${big(c.total_volume)}</td>${c.sparkline_in_7d ? `<td class="sp">${spark(c.sparkline_in_7d.price)}</td>` : ""}</tr>`;
   }).join("");
   const th = (k, l, cls = "") => `<th class="${cls}"><button type="button" data-k="${k}">${l}</button></th>`;
-  return `<main class="idx tool"><p class="kick">Markets</p><h1>Crypto prices today</h1><p class="tool-dek">The 100 largest cryptocurrencies by market capitalisation, with live prices and 1-hour, 24-hour and 7-day moves. Tap a column to sort; coins we cover link to their news page.</p><div class="ptabs" role="tablist"><a href="${esc(base)}/prices" aria-current="page">Table (top 100)</a><a href="${esc(base)}/bloom">Bloom (whole market)</a></div>${globalStrip(md.global, esc)}<div class="ptools"><input type="search" id="pf" placeholder="Filter by name or ticker" aria-label="Filter coins"><a href="${esc(base)}/convert">Converter →</a></div><div class="tscroll"><table class="ptbl" id="pt"><thead><tr>${th("rk", "#", "rk")}<th class="cn">Coin</th>${th("pr", "Price")}${th("h1", "1h")}${th("h24", "24h")}${th("d7", "7d")}${th("mc", "Market cap", "mc")}${th("vo", "Volume (24h)", "vo")}${md.coins?.[0]?.sparkline_in_7d ? `<th class="sp">Last 7 days</th>` : ""}</tr></thead><tbody>${rows}</tbody></table></div>${ATTR(md.at, md.src)}</main><script>${PRICES_JS}</script>`;
+  return `<main class="idx tool"><p class="kick">Markets</p><h1>Crypto prices today</h1><p class="tool-dek">The 100 largest cryptocurrencies by market capitalisation, with live prices and 1-hour, 24-hour and 7-day moves. Tap a column to sort; coins we cover link to their news page.</p><div class="ptabs" role="tablist"><a href="${esc(base)}/prices" aria-current="page">Table (top 100)</a><a href="${esc(base)}/bloom">Bloom (whole market)</a><a href="${esc(base)}/compass">Compass (where money is)</a></div>${globalStrip(md.global, esc)}<div class="ptools"><input type="search" id="pf" placeholder="Filter by name or ticker" aria-label="Filter coins"><a href="${esc(base)}/convert">Converter →</a></div><div class="tscroll"><table class="ptbl" id="pt"><thead><tr>${th("rk", "#", "rk")}<th class="cn">Coin</th>${th("pr", "Price")}${th("h1", "1h")}${th("h24", "24h")}${th("d7", "7d")}${th("mc", "Market cap", "mc")}${th("vo", "Volume (24h)", "vo")}${md.coins?.[0]?.sparkline_in_7d ? `<th class="sp">Last 7 days</th>` : ""}</tr></thead><tbody>${rows}</tbody></table></div>${ATTR(md.at, md.src, md.stale)}</main><script>${PRICES_JS}</script>`;
 }
 
 const PRICES_JS = `(()=>{const t=document.getElementById("pt"),b=t.tBodies[0],f=document.getElementById("pf"),ci={rk:0,pr:2,h1:3,h24:4,d7:5,mc:6,vo:7};let k="rk",asc=true;f.addEventListener("input",()=>{const q=f.value.trim().toLowerCase();for(const r of b.rows)r.hidden=q&&!r.dataset.n.includes(q)});t.tHead.addEventListener("click",e=>{const x=e.target.closest("button");if(!x)return;const n=x.dataset.k;asc=n===k?!asc:n==="rk";k=n;const i=ci[n],v=r=>{const d=r.cells[i].dataset.v;return d==null?-Infinity:+d};[...b.rows].sort((a,c)=>asc?v(a)-v(c):v(c)-v(a)).forEach(r=>b.appendChild(r));for(const y of t.tHead.querySelectorAll("button"))y.removeAttribute("aria-sort"),y.parentNode.removeAttribute("aria-sort");x.parentNode.setAttribute("aria-sort",asc?"ascending":"descending")})})();`;
@@ -99,7 +135,7 @@ export function convertBody({ esc, base, md }) {
   const px = md.coins.filter((c) => c.current_price > 0).map((c) => [String(c.symbol).toUpperCase(), c.name, c.current_price]);
   const opt = px.map(([s, n], i) => `<option value="${i}">${esc(n)} (${esc(s)})</option>`).join("");
   const quick = px.slice(0, 6).map(([s, n, p]) => `<tr><td>1 ${esc(s)}</td><td>${usd(p)}</td></tr>`).join("");
-  return `<main class="idx tool"><p class="kick">Tools</p><h1>Crypto to USD converter</h1><p class="tool-dek">Convert between the top 100 cryptocurrencies and US dollars at the latest market price. Type in either box.</p><form class="conv" onsubmit="return false"><label><span>Amount</span><input id="ca" inputmode="decimal" value="1" autocomplete="off"></label><label><span>Coin</span><select id="cs">${opt}</select></label><button type="button" id="cw" aria-label="Swap direction">⇅</button><label><span>US dollars</span><input id="cu" inputmode="decimal" autocomplete="off"></label><p id="cr" class="conv-r" aria-live="polite"></p></form><h2 class="kick">Quick reference</h2><table class="tbl qref"><tbody>${quick}</tbody></table>${ATTR(md.at, md.src)}<p><a href="${esc(base)}/prices">See all 100 prices →</a></p></main><script>const PX=${JSON.stringify(px).replace(/</g, "\\u003c")};${CONVERT_JS}</script>`;
+  return `<main class="idx tool"><p class="kick">Tools</p><h1>Crypto to USD converter</h1><p class="tool-dek">Convert between the top 100 cryptocurrencies and US dollars at the latest market price. Type in either box.</p><form class="conv" onsubmit="return false"><label><span>Amount</span><input id="ca" inputmode="decimal" value="1" autocomplete="off"></label><label><span>Coin</span><select id="cs">${opt}</select></label><button type="button" id="cw" aria-label="Swap direction">⇅</button><label><span>US dollars</span><input id="cu" inputmode="decimal" autocomplete="off"></label><p id="cr" class="conv-r" aria-live="polite"></p></form><h2 class="kick">Quick reference</h2><table class="tbl qref"><tbody>${quick}</tbody></table>${ATTR(md.at, md.src, md.stale)}<p><a href="${esc(base)}/prices">See all 100 prices →</a></p></main><script>const PX=${JSON.stringify(px).replace(/</g, "\\u003c")};${CONVERT_JS}</script>`;
 }
 
 const CONVERT_JS = `(()=>{const a=document.getElementById("ca"),s=document.getElementById("cs"),u=document.getElementById("cu"),o=document.getElementById("cr"),w=document.getElementById("cw");const n=v=>parseFloat(String(v).replace(/[,$\\s]/g,"")),f=(v,d)=>v.toLocaleString("en-US",{maximumFractionDigits:d});const say=()=>{const[c,nm,p]=PX[s.value];o.textContent="1 "+c+" = $"+f(p,p<1?8:2)+" · $1 = "+f(1/p,8)+" "+c};const fw=()=>{const v=n(a.value),p=PX[s.value][2];u.value=isFinite(v)?f(v*p,v*p<1?8:2):"";say()};const bw=()=>{const v=n(u.value),p=PX[s.value][2];a.value=isFinite(v)?f(v/p,8):"";say()};a.addEventListener("input",fw);u.addEventListener("input",bw);s.addEventListener("change",fw);w.addEventListener("click",()=>{u.focus();u.select()});fw()})();`;

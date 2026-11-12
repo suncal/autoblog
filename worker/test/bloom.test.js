@@ -71,3 +71,43 @@ test("merge ignores a market cap that contradicts the coin's own rank", () => {
   const m = B.merge(rows);
   assert.deepEqual(m.coins.map((c) => c[0]), ["btc", "eth", "feg"]); assert.equal(m.coins[2][4], 0); assert.equal(m.noCap, 1);
 });
+
+import * as C from "../src/compass.js";
+const row = (sym, cap, h1, h24, d7) => [sym.toLowerCase(), sym, sym, 1, cap, 0, h1, h24, d7, 0];
+
+test("compass puts each coin in its corner and weighs corners by market value", () => {
+  const coins = [row("BTC", 600, 0.1, 2, 5), row("ETH", 300, -0.2, -1, 8), row("SOL", 80, 1, 3, -4), row("DOGE", 20, -1, -5, -9), row("ZERO", 0, 0, 0, 0)];
+  const r = C.compass(coins);
+  assert.equal(r.count, 4); // no-cap coin left out
+  assert.deepEqual(r.pts.map((p) => p.k), ["lead", "fade", "rev", "lag"]);
+  assert.equal(r.share.lead, 0.6); assert.equal(r.share.fade, 0.3); assert.equal(r.top, "lead");
+  assert.match(C.verdict(r), /^Money is moving in\. 60% of market value/);
+  const top2 = C.compass(coins, { top: 2 }); assert.equal(top2.count, 2);
+});
+
+test("compass vs BTC measures each coin against Bitcoin's own move", () => {
+  const coins = [row("BTC", 600, 0, 10, 10), row("ETH", 300, 0, 5, 21)];
+  const r = C.compass(coins, { vsBtc: true });
+  assert.equal(r.pts[0].k, "lead"); // BTC vs itself sits on the origin
+  assert.equal(r.pts[1].k, "fade"); assert.ok(Math.abs(r.pts[1].x - 10) < 1e-9); // 1.21/1.10 - 1 = +10%
+  assert.deepEqual(r.who.lead, []); // BTC is not listed as beating itself
+});
+
+test("compass page embeds working browser code", () => {
+  const html = C.compassBody({ esc: (s) => s, base: "https://x.test" });
+  assert.match(html, /aria-current="page">Compass/);
+  const js = html.split("<script>")[1].split("</script>")[0];
+  assert.doesNotThrow(() => new Function(js)); // parses
+});
+
+import * as K from "../src/crypto.js";
+test("market data falls back to the last saved snapshot when every live source is down", async () => {
+  const db = d1(); const env = { DB: db };
+  const live = { coins: [{ symbol: "btc", name: "Bitcoin", current_price: 1, sparkline_in_7d: { price: [1, 2] } }], global: null, at: new Date("2026-11-12T10:00:00Z"), src: "coinlore" };
+  assert.equal((await K.marketData(env, { live: async () => live })).src, "coinlore");
+  const down = await K.marketData(env, { live: async () => null });
+  assert.equal(down.stale, true); assert.equal(down.coins[0].name, "Bitcoin"); assert.equal(down.coins[0].sparkline_in_7d, undefined);
+  assert.equal(down.at.toISOString(), "2026-11-12T10:00:00.000Z");
+  assert.match(K.pricesBody({ esc: (s) => s, base: "", md: down, local: {} }), /last saved 2026-11-12 10:00 UTC/);
+  assert.equal((await K.marketData({ DB: d1() }, { live: async () => { throw new Error("x"); } })).coins, null); // nothing saved yet: honest empty
+});
