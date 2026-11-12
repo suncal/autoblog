@@ -346,3 +346,13 @@ test("publishSocial: nothing posts when switched off (the deployed default)", as
   assert.deepEqual(await S.publishSocial(env, site, addPost(DB, 1), { adapters: fakeAdapters(log) }), []);
   assert.equal(log.length, 0);
 });
+
+test("process: a site-level row (post_id 0) posts with the site itself on the link card", async () => {
+  const { DB, env } = setup();
+  DB.raw.prepare("INSERT INTO social_queue (site,post_id,platform,status,text,url,image,created_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run("bp", 0, "telegram", "queued", "Hello 👋", "https://news.ex.com/", "", new Date().toISOString());
+  const log = [];
+  await S.processSocial(env, { adapters: fakeAdapters(log) });
+  assert.equal(log.length, 1); assert.equal(log[0].p.title, "Site"); assert.equal(log[0].p.text, "Hello 👋");
+  assert.equal(rows(DB)[0].status, "posted");
+});

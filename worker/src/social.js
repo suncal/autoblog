@@ -262,7 +262,9 @@ export async function processSocial(env, { adapters = ADAPTERS, now = Date.now()
       const claim = await env.DB.prepare("UPDATE social_queue SET status='posting', attempts=attempts+1, tried_at=? WHERE id=? AND status IN ('queued','failed')").bind(iso(now), row.id).run();
       if (!claim.meta?.changes) continue;
       const c = creds(env, cfg, pf);
-      const post = (await env.DB.prepare("SELECT title, dek, status FROM posts WHERE id=?").bind(row.post_id).first()) || {};
+      // post_id 0 is a site-level post (an intro, an announcement): the link card shows the site itself, not a story.
+      const post = row.post_id > 0 ? (await env.DB.prepare("SELECT title, dek, status FROM posts WHERE id=?").bind(row.post_id).first()) || {}
+        : { title: s.name, dek: `The day's ${s.beat}, sourced and edited.`, status: "published" };
       if (post.status !== "published") {
         await env.DB.prepare("UPDATE social_queue SET status='skipped', error='Story is no longer published' WHERE id=?").bind(row.id).run();
         continue;
