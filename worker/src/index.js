@@ -62,13 +62,21 @@ const READ_JS = "(()=>{const b=document.querySelector('.prog i');let n=0,busy=0,
 
 // Bing Webmaster Tools ownership tags, per site (public values, not secrets).
 const BING_VERIFY = { cr: "760AAD551433F1AC90658B8E73225E57" };
+// Per-site GA4 + Cloudflare Web Analytics (realtime). Keyed by site id.
+const SITE_ANALYTICS = { cr: { ga: "G-RZ2M9GR902", cf: "d2262a0efe364979b2c4f22db1ba010a" } };
+const analyticsTags = (s) => {
+  const a = SITE_ANALYTICS[s?.id];
+  if (!a) return "";
+  return (a.ga ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${a.ga}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${a.ga}');</script>` : "")
+    + (a.cf ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${a.cf}"}'></script>` : "");
+};
 
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${BING_VERIFY[s?.id] ? `<meta name="msvalidate.01" content="${BING_VERIFY[s.id]}">` : ""}${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
-<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${head}</head>
+<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${analyticsTags(s)}${head}</head>
 <body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
 }
 
