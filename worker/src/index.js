@@ -737,6 +737,8 @@ async function renderNewsSitemap(req, env, only) {
 // Runs on approve. Search engines only accept pings for a real domain, so until base_url is set we just log it.
 const WEBSUB_HUB = "https://pubsubhubbub.appspot.com/";
 const SEARCH_VERIFY = ["google35f8e220da744342.html"];
+// Naver Search Advisor HTML-file ownership checks, keyed by host (keep served or verification lapses)
+const NAVER_VERIFY = { "cryptoborne.com": ["navere5a1a3d69610c8e9b18290ef9be76b97.html"] };
 const indexNowKey = async (env) => (await hmac(env, "indexnow")).slice(0, 32);
 const logDist = (env, postId, channel, status, detail = "") =>
   env.DB.prepare("INSERT INTO distribution (post_id, at, channel, status, detail) VALUES (?,?,?,?,?)").bind(postId, now(), channel, status, String(detail).slice(0, 300)).run();
@@ -1866,6 +1868,7 @@ async function handle(req, env, ctx) {
     if (rest === "/sitemap.xml") return renderSitemap(req, env, s);
     // Search Console HTML-file ownership check (one token per Google account; keep it served or verification lapses)
     if (SEARCH_VERIFY.includes(rest.slice(1))) return new Response(`google-site-verification: ${rest.slice(1)}`);
+    if ((NAVER_VERIFY[url.host] || []).includes(rest.slice(1))) return html(`naver-site-verification: ${rest.slice(1)}`);
     p = /^\/img\/\d+$/.test(rest) || rest === "/subscribe" || /^\/[0-9a-f]{32}\.txt$/.test(rest) ? rest : `/news/${s.id}${rest}`;
   }
 
