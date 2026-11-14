@@ -2,11 +2,16 @@
 // Heavy work (feeds, clustering, QC) runs in pipeline/cycle.py on GitHub Actions.
 import CSS from "./site.css";
 import ADMIN_CSS from "./admin.css";
-import { enqueueSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
+import { publishSocial, processSocial, socialConfig, PLATFORMS, creds, isLive, MAX_ATTEMPTS } from "./social.js";
 import { withAccounts, listAccounts } from "./accounts.js";
 import { rankKeywords, siteTerms, keywordNeeds, pickKeyword, hasKw, isJunk, norm as kwNorm, firstSentence, sameFacts, topical } from "./keywords.js";
 import { connectStart, connectCallback, connectPick, connectForm, connectDisconnect, accountStatus, refreshDue, FORM, missingApp } from "./connect.js";
-import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, confirmEmail } from "./signup.js";
+import { marketData, pricesBody, convertBody, learnBody, learnLd, searchRows, searchBody } from "./crypto.js";
+import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES } from "./coins.js";
+import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
+import { compassBody, snapshot, historyData } from "./compass.js";
+import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
+import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -79,14 +84,14 @@ const markSvg = (s, id = "mk") => MARK[s.id]?.svg(id) || `<svg viewBox="0 0 32 3
 const favicon = (s) => markSvg(s, "g").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ');
 const logoInner = (s) => `${markSvg(s, `mk${Math.random().toString(36).slice(2, 7)}`)}${MARK[s.id]?.word || `<b>${esc(s.name)}</b>`}`;
 // Live coin prices straight from CoinGecko's free API in the reader's browser; the strip stays hidden if the fetch fails.
-const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const C=[['BTC','bitcoin'],['ETH','ethereum'],['XRP','ripple'],['BNB','binancecoin'],['SOL','solana'],['DOGE','dogecoin'],['ADA','cardano'],['AVAX','avalanche-2'],['LINK','chainlink'],['SUI','sui'],['XLM','stellar'],['HBAR','hedera-hashgraph'],['BCH','bitcoin-cash'],['LTC','litecoin'],['DOT','polkadot'],['SHIB','shiba-inu'],['UNI','uniswap'],['PEPE','pepe'],['AAVE','aave'],['NEAR','near'],['APT','aptos'],['ETC','ethereum-classic'],['POL','polygon-ecosystem-token'],['ATOM','cosmos'],['ARB','arbitrum'],['OP','optimism'],['FIL','filecoin']];const S={},E={};let built=false;const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n>=.01?n.toFixed(4):n.toPrecision(3);function build(){const cell=s=>'<span data-s=\"'+s+'\"><b>'+s+'</b><em>$—</em><i>—</i></span>';const h=C.map(c=>cell(c[0])).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(C.length*3.2)+'s';r.querySelectorAll('span[data-s]').forEach(e=>(E[e.dataset.s]=E[e.dataset.s]||[]).push(e));built=true;t.hidden=false}function paint(s){const d=S[s];if(!d||!E[s])return;const c=d.o?(d.p-d.o)/d.o*100:d.c||0;const dir=d.last==null?0:d.p>d.last?1:d.p<d.last?-1:0;E[s].forEach(e=>{e.querySelector('em').textContent='$'+f(d.p);const i=e.querySelector('i');i.className=c<0?'dn':'up';i.textContent=(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%';if(dir){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(dir>0?'fu':'fd')}});d.last=d.p}async function seed(){try{const j=await(await fetch('https://api.coingecko.com/api/v3/simple/price?ids='+C.map(c=>c[1]).join(',')+'&vs_currencies=usd&include_24hr_change=true')).json();C.forEach(([s,k])=>{const v=j[k];if(!v||!v.usd)return;const d=S[s]||(S[s]={});if(d.ws&&Date.now()-d.ws<120000)return;d.p=v.usd;d.c=v.usd_24h_change;d.o=0;paint(s)})}catch(_){}}const q={};let w,back=1000;function live(){try{w=new WebSocket('wss://ws-feed.exchange.coinbase.com')}catch(_){return}w.onopen=()=>{back=1000;w.send(JSON.stringify({type:'subscribe',product_ids:C.map(c=>c[0]+'-USD'),channels:['ticker']}))};w.onmessage=m=>{let x;try{x=JSON.parse(m.data)}catch(_){return}if(x.type!=='ticker'||!x.price)return;q[x.product_id.split('-')[0]]=x};w.onclose=()=>{setTimeout(live,back);back=Math.min(back*2,30000)}}setInterval(()=>{for(const s in q){const x=q[s];delete q[s];const d=S[s]||(S[s]={});d.p=+x.price;d.o=+x.open_24h;d.ws=Date.now();paint(s)}},600);build();const rr=()=>{document.querySelectorAll('.cd-rr [data-s],.lv[data-s]').forEach(e=>{(E[e.dataset.s]=E[e.dataset.s]||[]).push(e);paint(e.dataset.s)});document.querySelectorAll('.brk[data-t]').forEach(b=>{const a=Date.now()-new Date(b.dataset.t);if(a>=0&&a<72e5)b.hidden=false})};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',rr):rr();seed();live();setInterval(seed,60000)})()";
-const MO_JS = "(()=>{const m=document.getElementById('mo');if(!m)return;const row=k=>m.querySelector('[data-k=\"'+k+'\"]');const show=k=>{row(k).hidden=false;m.hidden=false};const T=n=>n>=1e12?'$'+(n/1e12).toFixed(2)+' trillion':'$'+(n/1e9).toFixed(0)+' billion';fetch('https://api.coingecko.com/api/v3/global').then(r=>r.json()).then(j=>{const d=j&&j.data;if(!d)return;const cap=d.total_market_cap&&d.total_market_cap.usd,ch=d.market_cap_change_percentage_24h_usd,dom=d.market_cap_percentage&&d.market_cap_percentage.btc;if(cap){const r=row('cap');r.querySelector('em').textContent=T(cap);const i=r.querySelector('i');if(typeof ch==='number'){i.className=ch<0?'dn':'up';i.textContent=(ch<0?'▼':'▲')+Math.abs(ch).toFixed(2)+'% 24h'}else i.remove();show('cap')}if(dom){row('dom').querySelector('em').textContent=dom.toFixed(1)+'%';show('dom')}}).catch(()=>{});fetch('https://api.alternative.me/fng/?limit=1').then(r=>r.json()).then(j=>{const x=j&&j.data&&j.data[0];if(!x)return;const v=+x.value;if(!(v>=0&&v<=100))return;const r=row('fng');r.querySelector('em').textContent=v+' / 100';r.querySelector('small').textContent=x.value_classification;r.querySelector('.mo-bar span').style.left=v+'%';show('fng')}).catch(()=>{})})()";
+const TICKER_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const r=t.querySelector('.tk-r');const C=[['BTC','bitcoin'],['ETH','ethereum'],['XRP','ripple'],['BNB','binancecoin'],['SOL','solana'],['DOGE','dogecoin'],['ADA','cardano'],['AVAX','avalanche-2'],['LINK','chainlink'],['SUI','sui'],['XLM','stellar'],['HBAR','hedera-hashgraph'],['BCH','bitcoin-cash'],['LTC','litecoin'],['DOT','polkadot'],['SHIB','shiba-inu'],['UNI','uniswap'],['PEPE','pepe'],['AAVE','aave'],['NEAR','near'],['APT','aptos'],['ETC','ethereum-classic'],['POL','polygon-ecosystem-token'],['ATOM','cosmos'],['ARB','arbitrum'],['OP','optimism'],['FIL','filecoin']];const S={},E={};let built=false;const f=n=>n>=1000?n.toLocaleString('en-US',{maximumFractionDigits:0}):n>=1?n.toFixed(2):n>=.01?n.toFixed(4):n.toPrecision(3);function build(){const cell=s=>'<span data-s=\"'+s+'\"><b>'+s+'</b><em>$—</em><i>—</i></span>';const h=C.map(c=>cell(c[0])).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(C.length*4)+'s';r.querySelectorAll('span[data-s]').forEach(e=>(E[e.dataset.s]=E[e.dataset.s]||[]).push(e));built=true;t.hidden=false}function paint(s){const d=S[s];if(!d||!E[s])return;const c=d.o?(d.p-d.o)/d.o*100:d.c||0;const dir=d.last==null?0:d.p>d.last?1:d.p<d.last?-1:0;E[s].forEach(e=>{e.querySelector('em').textContent='$'+f(d.p);const i=e.querySelector('i');i.className=c<0?'dn':'up';i.textContent=(c<0?'▼':'▲')+Math.abs(c).toFixed(2)+'%';if(dir){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(dir>0?'fu':'fd')}});d.last=d.p}async function seed(){try{const j=await(await fetch((t.dataset.base||'')+'/ticker.json')).json();C.forEach(([s])=>{const v=j.p&&j.p[s];if(!v||!v[0])return;const d=S[s]||(S[s]={});if(d.ws&&Date.now()-d.ws<120000)return;d.p=v[0];d.c=v[1];d.o=0;paint(s)});const g=j.g,G=document.getElementById('tkg');if(g&&g.cap&&G){const T=g.cap>=1e12?(g.cap/1e12).toFixed(2)+'T':(g.cap/1e9).toFixed(0)+'B',ch=+g.ch||0;G.innerHTML='<span><u>Market cap</u><b>$'+T+'</b><i class=\"'+(ch<0?'dn':'up')+'\">'+(ch<0?'▼':'▲')+Math.abs(ch).toFixed(2)+'%</i></span>'+(g.btc?'<span class=\"tk-x\"><u>BTC dom.</u><b>'+(+g.btc).toFixed(1)+'%</b></span>':'');G.hidden=false}}catch(_){}}const q={};let w,back=1000;function live(){try{w=new WebSocket('wss://ws-feed.exchange.coinbase.com')}catch(_){return}w.onopen=()=>{back=1000;w.send(JSON.stringify({type:'subscribe',product_ids:C.map(c=>c[0]+'-USD'),channels:['ticker']}))};w.onmessage=m=>{let x;try{x=JSON.parse(m.data)}catch(_){return}if(x.type!=='ticker'||!x.price)return;q[x.product_id.split('-')[0]]=x};w.onclose=()=>{setTimeout(live,back);back=Math.min(back*2,30000)}}setInterval(()=>{for(const s in q){const x=q[s];delete q[s];const d=S[s]||(S[s]={});d.p=+x.price;d.o=+x.open_24h;d.ws=Date.now();paint(s)}},600);build();const rr=()=>{document.querySelectorAll('.cd-rr [data-s],.lv[data-s]').forEach(e=>{(E[e.dataset.s]=E[e.dataset.s]||[]).push(e);paint(e.dataset.s)});document.querySelectorAll('.brk[data-t]').forEach(b=>{const a=Date.now()-new Date(b.dataset.t);if(a>=0&&a<72e5)b.hidden=false})};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',rr):rr();seed();live();setInterval(seed,60000)})()";
+const MO_JS = "(()=>{const m=document.getElementById('mo');if(!m)return;const row=k=>m.querySelector('[data-k=\"'+k+'\"]');const show=k=>{row(k).hidden=false;m.hidden=false};const T=n=>n>=1e12?'$'+(n/1e12).toFixed(2)+' trillion':'$'+(n/1e9).toFixed(0)+' billion';fetch((m.dataset.base||'')+'/ticker.json').then(r=>r.json()).then(j=>{const d=j&&j.g;if(!d)return;const cap=d.cap,ch=d.ch,dom=d.btc;if(cap){const r=row('cap');r.querySelector('em').textContent=T(cap);const i=r.querySelector('i');if(typeof ch==='number'){i.className=ch<0?'dn':'up';i.textContent=(ch<0?'▼':'▲')+Math.abs(ch).toFixed(2)+'% 24h'}else i.remove();show('cap')}if(dom){row('dom').querySelector('em').textContent=dom.toFixed(1)+'%';show('dom')}}).catch(()=>{});fetch('https://api.alternative.me/fng/?limit=1').then(r=>r.json()).then(j=>{const x=j&&j.data&&j.data[0];if(!x)return;const v=+x.value;if(!(v>=0&&v<=100))return;const r=row('fng');r.querySelector('em').textContent=v+' / 100';r.querySelector('small').textContent=x.value_classification;r.querySelector('.mo-bar span').style.left=v+'%';show('fng')}).catch(()=>{})})()";
 const STK_JS = "(()=>{const t=document.getElementById('tk');if(!t)return;const B=t.dataset.base,L=JSON.parse(t.dataset.l);const r=t.querySelector('.tk-r');const E={},S={};const n2=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const fm=(s,p)=>s==='^TNX'?p.toFixed(2)+'%':s[0]==='^'?n2(p):'$'+n2(p);const cell=s=>'<span data-s=\"'+s+'\"><b>'+L[s]+'</b><em>—</em><i>—</i></span>';const h=Object.keys(L).map(cell).join('');r.innerHTML='<div class=\"tk-t\">'+h+h+'</div>';r.querySelector('.tk-t').style.animationDuration=(Object.keys(L).length*4)+'s';function reg(){document.querySelectorAll('[data-s]').forEach(e=>{const s=e.dataset.s;if(!(E[s]=E[s]||[]).includes(e))E[s].push(e)})}function spk(e,k){const g=e.querySelector('svg.spk');if(!g||!k||k.length<2)return;const lo=Math.min(...k),hi=Math.max(...k),w=80,h=24;g.innerHTML='<polyline fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" points=\"'+k.map((v,i)=>(i*w/(k.length-1)).toFixed(1)+','+(hi===lo?h/2:h-2-(v-lo)/(hi-lo)*(h-4)).toFixed(1)).join(' ')+'\"/>'}function paint(d){(E[d.s]||[]).forEach(e=>{const m=e.querySelector('em'),i=e.querySelector('i');if(m)m.textContent=fm(d.s,d.p);if(i&&d.c!=null){i.className=d.c<0?'dn':'up';i.textContent=(d.c<0?'▼':'▲')+Math.abs(d.c).toFixed(2)+'%'}e.classList.toggle('neg',d.c<0);spk(e,d.k);const o=S[d.s];if(o!=null&&o!==d.p){e.classList.remove('fu','fd');void e.offsetWidth;e.classList.add(d.p>o?'fu':'fd')}});S[d.s]=d.p}async function go(){reg();const sy=Object.keys(E).slice(0,30);try{const j=await(await fetch(B+'/q?s='+encodeURIComponent(sy.join(',')))).json();(j.q||[]).forEach(paint);t.hidden=false;const at=Math.max(...(j.q||[]).map(x=>x.t||0));if(at)document.querySelectorAll('[data-at]').forEach(e=>e.textContent='Delayed · as of '+new Date(at*1000).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})+' ET')}catch(_){}}const brk=()=>document.querySelectorAll('.brk[data-t]').forEach(b=>{const a=Date.now()-new Date(b.dataset.t);if(a>=0&&a<72e5)b.hidden=false});const st=()=>{brk();go();setInterval(()=>{if(!document.hidden)go()},60000)};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',st):st()})()";
 // Stock tape for LeapsDesk and PaySums: delayed Yahoo Finance quotes through this site's /q endpoint.
 const TAPE = { ld: ["^GSPC", "^IXIC", "^DJI", "^RUT", "^VIX", "^TNX", "GC=F", "CL=F", "BTC-USD", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "JPM"], ps: ["^GSPC", "^IXIC", "^DJI", "^TNX", "GC=F", "CL=F"] };
 const stkName = (sym) => (STK.get(sym) || [sym, sym])[1];
 const ticker = (s, base = "") => {
-  if (s.id === "cr") return `<div class="tk" id="tk" hidden><span class="tk-l">Markets</span><div class="tk-r"></div><small><s class="tk-live">Live</s> Coinbase · CoinGecko</small></div><script>${TICKER_JS}</script>`;
+  if (s.id === "cr") return `<div class="tk" id="tk" data-base="${esc(base)}" hidden><a class="tk-l" href="${esc(base)}/bloom" title="See the whole market in Market Bloom">Markets</a><div class="tk-g" id="tkg" hidden></div><div class="tk-r"></div><small>Coinbase<span>· CoinLore</span></small></div><script>${TICKER_JS}</script>`;
   const t = TAPE[s.id];
   if (!t) return "";
   const l = Object.fromEntries(t.map((x) => [x, x[0] === "^" || x.includes("=") || x.includes("-") ? stkName(x) : x]));
@@ -184,6 +189,10 @@ function sideAd(s, v) {
   if (v === "mini") return `<a class="sad mini" href="${u}"><span class="sad-l">${from}</span><b>${esc(p.h)}</b><span class="sad-c">${esc(p.cta)} →</span></a>`;
   return `<aside class="sad tall" aria-label="${from}"><span class="sad-l">${from}</span><div class="sad-art">${ART[p.art] || ART.bars}</div><span class="eyebrow">${esc(p.kicker)}</span><b>${esc(p.h)}</b>${p.feats.length ? `<ul>${p.feats.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}<a class="btn" href="${u}">${esc(p.cta)}</a>${p.note ? `<small>${esc(p.note)}</small>` : ""}</aside>`;
 }
+// A labelled, fixed-size (IAB 300x250) advertiser slot. Until it is sold it says so and links to the advertise page; it never imitates editorial.
+function adSlot(s, base) {
+  return `<aside class="adslot" aria-label="Advertisement"><span class="ad-l">Advertisement</span><a class="ad-box" href="${esc(utm(base + "/advertise", s, "slot"))}"><span class="ad-k">This space is open</span><b>Reach ${esc(s.name)} readers here</b><span class="ad-m">300 × 250 · homepage rail and article pages · always labelled</span><em>See ad options →</em></a></aside>`;
+}
 function header(s, base) {
   const day = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "long", month: "long", day: "numeric", year: "numeric" });
   if (LAYOUT[s.id] === "cd") return cdHeader(s, base, day);
@@ -193,9 +202,16 @@ function header(s, base) {
 const deskId = (n) => `desk-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 function cdHeader(s, base, day) {
   const b = esc(base);
-  const links = [["Latest", `${b}/`], ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ["Write for us", `${b}/contribute`]];
+  const links = [["Latest", `${b}/`], ...(s.id === "cr" ? [["Prices", `${b}/prices`], ["Market Bloom", `${b}/bloom`], ["Compass", `${b}/compass`]] : []), ...(DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : []), ["Write for us", `${b}/contribute`]];
   const nav = links.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("");
-  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${nav}</nav><div class="cdm-act"><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
+  // Desktop bar: one row, never wrapping. Market tools sit under one "Markets" menu; "Write for us" lives in the utility strip.
+  const desks = (DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]);
+  const mk = s.id === "cr" ? desks.find(([n]) => n === "Markets") : null;
+  const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"]] : [];
+  const flat = [["Latest", `${b}/`], ...desks.filter((d) => d !== mk), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : [])];
+  const drop = tools.length ? `<div class="cdm-dd"><button type="button" aria-haspopup="true" aria-expanded="false">Markets<svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="cdm-pop" role="menu">${tools.map(([n, u, d]) => `<a role="menuitem" href="${u}"><b>${esc(n)}</b><span>${esc(d)}</span></a>`).join("")}</div></div>` : "";
+  const bar = `<a href="${flat[0][1]}">${esc(flat[0][0])}</a>${drop}${flat.slice(1).map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("")}${s.id === "cr" ? "" : `<a href="${b}/contribute">Write for us</a>`}`;
+  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${bar}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
 }
 // Topic desks per site. A story goes to the first desk whose pattern matches its title or tags; the last desk is the fallback.
 const DESKS = {
@@ -209,6 +225,8 @@ const DESKS = {
 };
 // The headline decides first; tags only break a tie when the headline matches no specific desk.
 const deskFor = (s, post, d) => { const l = DESKS[s.id]; if (!l) return ""; const pick = (t) => l.slice(0, -1).find(([, re]) => re.test(t)); return (pick(post.title) || pick((d.tags || []).join(" ")) || l[l.length - 1])[0]; };
+// Opinion columns: a post whose data carries {opinion:{author, role?, bio?, url?, disclosure?}}. Written by a named author,
+// created from /admin/opinion as pending_review, so nothing runs until the editor approves it.
 // Topic hubs at /topic/<tag>, built from each story's tags. A hub joins the sitemap and gets linked from stories
 // only once it holds TOPIC_MIN stories, so thin one-story pages stay out of search.
 const TOPIC_MIN = 3;
@@ -378,8 +396,10 @@ async function coinPage(req, env, s, base, c) {
   const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results.filter((r) => re.test(coinText(r))).slice(0, 60);
   const dek = `${name} (${sym}) news from ${s.name}: every story that names ${name}, with sources on each one.`;
   const list = storyList(req, s, base, rows, name);
-  const head = collectionLd(s, base, `${base}/${slug}`, `${name} news`, dek, rows);
-  return { dek, thin: rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym})</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p><h2 class="kick">${esc(name)} news</h2>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
+  let st = null; try { const j = await (await edgeCached(req, `coin/${sym}`, 300, () => coinStats(sym))).json(); st = j && !j.error ? j : null; } catch (e) { st = null; }
+  const faq = coinFaq({ name, sym, blurb, st, base }), panel = coinPanel({ esc, base, name, sym, st, faq });
+  const head = collectionLd(s, base, `${base}/${slug}`, `${name} news`, dek, rows) + faqLd(faq, `${base}/${slug}`);
+  return { dek: `${name} (${sym}) price, chart, market cap and news from ${s.name}, with a source on every figure.`, thin: !st && rows.length < 3, head, body: `${header(s, base)}<main class="idx desk coin" id="main"><span class="eyebrow">Coin</span><h1>${esc(name)} (${sym}) price and news</h1><div class="cp lv" data-s="${sym}"><b>${sym}</b><em>$—</em><i>—</i><small>24h change · live from Coinbase and CoinGecko</small></div><p class="dek">${esc(blurb)}</p>${panel.top}<h2 class="kick">${esc(name)} news</h2>${list}${panel.faq}${panel.script}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
 
 async function stockPage(req, env, s, base, c) {
@@ -398,6 +418,36 @@ async function deskPage(req, env, s, base, name) {
   const head = collectionLd(s, base, `${base}/${deskSlug(name)}`, `${name} news`, dek, rows);
   return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>${esc(name)}</h1><p class="dek">${esc(dek)}</p>${list}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
 }
+async function opinionPage(req, env, s, base) {
+  const rows = (await env.DB.prepare("SELECT slug,title,dek,image_id,published_at,data FROM posts WHERE site=? AND status='published' AND data LIKE '%\"opinion\"%' ORDER BY published_at DESC LIMIT 200").bind(s.id).all()).results
+    .map((r) => ({ ...r, op: opinionOf(parse(r.data, {})) })).filter((r) => r.op).slice(0, 60);
+  const dek = `Signed columns from people who work in and around crypto. Each piece is the author's own view, not ${s.name}'s, and none of it is investment advice.`;
+  const b = esc(base);
+  const list = rows.length ? `<ul class="op-list">${rows.map((r) => `<li><a href="${b}/${esc(r.slug)}"><span class="chip op">Opinion</span><h2>${esc(r.title)}</h2>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}<span class="op-by">By ${esc(r.op.author)}${r.op.role ? `, ${esc(r.op.role)}` : ""} · <time datetime="${esc(r.published_at)}">${esc(fmtET(r.published_at))}</time></span></a></li>`).join("")}</ul>`
+    : `<div class="op-empty"><h2>No columns yet</h2><p>The first ones are being edited now. Have an argument worth making about crypto, markets or policy?</p></div>`;
+  const head = collectionLd(s, base, `${base}/opinion`, "Opinion", dek, rows);
+  return { head, body: `${header(s, base)}<main class="idx desk" id="main"><span class="eyebrow">Section</span><h1>Opinion</h1><p class="dek">${esc(dek)}</p>${list}
+<div class="op-pitch"><b>Write for Opinion</b><p>We take pitches from builders, investors, lawyers and researchers. Columns run under your own name, after the editor has read them. Tell us what you hold that's relevant to your piece and we'll print it with the column.</p><a class="btn" href="${b}/contribute">Pitch a column</a></div>
+${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "section" })}</main>${footer(s, base)}` };
+}
+async function adminOpinion(env, msg = "", v = {}) {
+  const sites = (await allSites(env)).filter((s) => OPINION_SITES.has(s.id));
+  const f = (n, l, c = "", ta = 0) => `<label class="${c}">${l}${ta ? `<textarea name="${n}" rows="${ta}">${esc(v[n] || "")}</textarea>` : `<input name="${n}" value="${esc(v[n] || "")}">`}</label>`;
+  return adminShell(env, "/admin/opinion", "New opinion column", "Paste a signed column. It goes to the review queue as a draft and runs only when you approve it there.",
+    `${msg ? `<p class="note ${/^Saved/.test(msg) ? "ok" : "bad"}">${msg}</p>` : ""}<section class="card"><form method="post" action="/admin/opinion" class="card-b">
+<fieldset class="fs"><legend>Column</legend><div class="grid"><label>Site<select name="site">${sites.map((s) => `<option value="${esc(s.id)}"${v.site === s.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>${f("title", "Headline", "w3")}${f("dek", "One-line summary", "w4")}${f("body", "Body (## for a subheading, blank line between paragraphs)", "w4", 18)}</div></fieldset>
+<fieldset class="fs"><legend>Author</legend><div class="grid">${f("author", "Name")}${f("role", "Role, e.g. Founder, Acme Labs", "w2")}${f("url", "Profile link (optional)")}${f("bio", "Short bio", "w4", 2)}${f("disclosure", "Disclosure of relevant holdings or ties (printed with the column)", "w4", 2)}</div></fieldset>
+<p class="help">Opinion columns are not auto-published. Check the facts and any figures before you approve.</p><div class="save"><button class="b pri">Save as draft</button></div></form></section>`);
+}
+async function saveOpinion(env, f) {
+  const p = parseOpinion(f); if (p.err) return p;
+  const { v, data } = p;
+  let slug = opSlug(v.title);
+  if (await env.DB.prepare("SELECT 1 FROM posts WHERE site=? AND slug=?").bind(v.site, slug).first()) slug = `${slug}-${Date.now().toString(36)}`;
+  const r = await env.DB.prepare("INSERT INTO posts (site,slug,title,dek,status,created_at,updated_at,data,qc,sources,note) VALUES (?,?,?,?, 'pending_review', ?,?,?,?,?,?)")
+    .bind(v.site, slug, v.title, v.dek, now(), now(), JSON.stringify(data), "{}", "[]", `Opinion column by ${v.author}, added in admin`).run();
+  return { id: r.meta?.last_row_id };
+}
 function aboutPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
   const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`);
@@ -407,8 +457,8 @@ function aboutPage(s, base) {
 <p><b>How a story gets made.</b> We only write a story once at least three independent publishers have reported it. Drafts are written with AI assistance from those reports, then checked by automated gates for accuracy against the sources, originality and readability. The editor reviews every story a gate flags before it runs, and every figure links to the source it came from.</p>
 ${s.editor ? `<p><b>Who runs it.</b> ${esc(s.name)} News is run by one independent editor who writes as <a href="${b}/editor">${esc(s.editor)}</a>, a pen name. There's no staff of different writers behind the bylines.</p>` : ""}
 <p><b>Corrections.</b> Spotted an error? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. We fix mistakes openly and note the change in the story's update log.</p>
-<p><b>Work with us.</b> <a href="${b}/contribute">Submit an article or story tip</a>, or <a href="${b}/advertise">ask about advertising</a>. Sponsored placements are always labeled as ads.</p></div>
-<p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
+<p><b>Work with us.</b> <a href="${b}/contribute">Submit an article or story tip</a>, or <a href="${b}/advertise">ask about advertising</a>. Sponsored placements are always labeled as ads. Read our <a href="${b}/editorial-policy">editorial policy</a>, <a href="${b}/ads-disclosure">advertising disclosure</a> and <a href="${b}/risk-disclaimer">risk disclaimer</a>.</p></div>
+<p><a href="${b}/">Back to the news</a> · <a href="${b}/editorial-policy">Editorial policy</a> · <a href="${b}/privacy">Privacy</a> · <a href="${b}/terms">Terms</a></p></main>${footer(s, base)}`;
 }
 function privacyPage(s, base) {
   const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
@@ -433,6 +483,46 @@ function termsPage(s, base) {
 <p><b>Links.</b> We link to other publishers so you can check our sources. We don't control those sites.</p>
 <p><b>Changes.</b> We may update these terms; the current version always lives on this page.</p></div>
 <p><a href="${b}/">Back to the news</a> · <a href="${b}/privacy">Privacy</a></p></main>${footer(s, base)}`;
+}
+// Trust pages: how stories are made and checked, how ads work, and what the market data can and can't tell you.
+const trustNav = (b, here) => [["editorial-policy", "Editorial policy"], ["ads-disclosure", "Advertising disclosure"], ["risk-disclaimer", "Risk disclaimer"], ["about", "About"], ["terms", "Terms"]].filter(([p]) => p !== here).map(([p, t]) => `<a href="${b}/${p}">${t}</a>`).join(" · ");
+const MKT = { cr: "crypto", ld: "stocks and options", ps: "stocks" };
+function editorialPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base), mkt = MKT[s.id];
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Editorial policy</h1><p class="dek">How ${esc(s.name)} News decides what to cover, how stories are written and checked, and how we handle mistakes and conflicts of interest.</p>
+<div class="method"><p><b>What we publish.</b> We write a story only after at least three independent publishers have reported it. We don't run single-source scoops, rumours or anonymous social posts as news.</p>
+<p><b>How a story is written.</b> Drafts are written with AI assistance from those source reports. Every figure, quote and claim must trace back to a named source, and every figure links to the source it came from.</p>
+<p><b>How a story is checked.</b> Before anything runs, automated gates check the draft against its sources for accuracy, and check it for originality and readability. The editor reviews every story a gate flags before it runs. A story that fails a gate doesn't publish until it's fixed or dropped.</p>
+<p><b>Rules for AI use.</b> AI drafts; it is never the source. It may not invent facts, quotes, figures or people, and anything it adds that isn't in the sources is cut. We don't use AI-generated images to depict real events or real people.</p>
+${s.editor ? `<p><b>Who is accountable.</b> ${esc(s.name)} News is run by one independent editor who writes as <a href="${b}/editor">${esc(s.editor)}</a>, a pen name. The editor is responsible for everything we publish.</p>` : ""}
+<p><b>Conflicts of interest.</b> Advertisers, sponsors and contributors never see, approve or shape a story before it runs, and paying us doesn't buy coverage. ${mkt ? `We don't accept payment, tokens or gifts in exchange for coverage of any ${mkt === "crypto" ? "coin, token or project" : "company"}.` : "We don't accept payment or gifts in exchange for coverage."}</p>
+${mkt ? `<p><b>Holdings.</b> The editor doesn't trade ${mkt === "crypto" ? "a coin or token" : "a security"} in the 48 hours before or after writing about it. If the editor holds an asset named in a story, the story says so.</p>
+<p><b>No calls, no predictions.</b> We report what happened and what sources say. We don't make price predictions or tell anyone to buy, sell or hold.</p>` : ""}
+<p><b>Corrections.</b> Spotted an error? Email <a href="mailto:${esc(mail)}">${esc(mail)}</a>. We fix mistakes openly: the story is corrected and the change is noted in its update log with the date. We don't silently delete or rewrite stories.</p>
+<p><b>Contributed articles.</b> Submitted articles go through the same checks and the same sourcing rules, and they are clearly labeled with the contributor's name.</p></div>
+<p>${trustNav(b, "editorial-policy")}</p></main>${footer(s, base)}`;
+}
+function adsPage(s, base) {
+  const mail = s.corrections || `corrections@${s.domain}`, b = esc(base);
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Advertising disclosure</h1><p class="dek">How ${esc(s.name)} News makes money, and how we keep that away from the news.</p>
+<div class="method"><p><b>How we're paid.</b> ${esc(s.name)} News is funded by advertising. Reading it is free.</p>
+<p><b>Every ad is labeled.</b> Sponsored placements are always marked as ads, and promotions for our own products and newsletter are marked as house ads. Nothing paid is ever made to look like a news story.</p>
+<p><b>Ads never shape the news.</b> Advertisers don't see, approve or influence stories before or after they run. Buying an ad doesn't buy coverage, and it doesn't stop it either. The editor decides what runs using the same sourcing rules for everyone.</p>
+<p><b>What we won't advertise.</b> We turn down ads that promise guaranteed returns, ads for products we can't verify, and ads that pretend to be news.</p>
+<p><b>Sponsored content.</b> If we ever publish an article an advertiser paid for, it will be labeled "Sponsored" at the top and kept out of the news feed.</p>
+<p><b>Questions.</b> To advertise, see <a href="${b}/advertise">advertise with us</a>. To report an ad that looks unlabeled or misleading, email <a href="mailto:${esc(mail)}">${esc(mail)}</a>.</p></div>
+<p>${trustNav(b, "ads-disclosure")}</p></main>${footer(s, base)}`;
+}
+function riskPage(s, base) {
+  const b = esc(base), cr = s.id === "cr", asset = cr ? "crypto assets" : MKT[s.id] || "investments";
+  const src = cr ? `Prices, charts, market caps and supply figures come from third-party sources, including <a href="https://www.kraken.com/prices" rel="nofollow noopener" target="_blank">Kraken</a>, <a href="https://exchange.coinbase.com/" rel="nofollow noopener" target="_blank">Coinbase Exchange</a> and <a href="https://www.coinlore.com/" rel="nofollow noopener" target="_blank">CoinLore</a>. Each page names the source and time of its data.` : "Market data comes from third-party sources named on each page.";
+  return `${header(s, base)}<main class="idx ct"><span class="eyebrow">Standards</span><h1>Risk disclaimer</h1><p class="dek">Please read this before acting on anything you read on ${esc(s.name)}.</p>
+<div class="method"><p><b>Not financial advice.</b> ${esc(s.name)} News reports the news. Nothing here is investment, financial, legal or tax advice, and nothing is a recommendation to buy, sell or hold anything. We don't make price predictions.</p>
+<p><b>You can lose money.</b> ${cr ? "Crypto assets are highly volatile. Prices can fall sharply in minutes, and you can lose everything you put in. Many tokens have failed completely. Crypto is often not protected the way bank deposits or brokerage accounts are." : `The value of ${asset} can go down as well as up, and you can lose some or all of what you invest.`}</p>
+<p><b>Data can be late or wrong.</b> ${src} That data may be delayed, incomplete or wrong, and exchanges quote their own prices and fees. Don't rely on it for trading.</p>
+<p><b>Past moves don't predict future ones.</b> Charts, all-time highs and percentage changes describe the past only.</p>
+<p><b>Do your own research.</b> Before you invest, check primary sources and consider speaking with a licensed financial adviser who knows your situation.</p></div>
+<p>${trustNav(b, "risk-disclaimer")}</p></main>${footer(s, base)}`;
 }
 const AD_GROUPS = [
   ["Display", "Banners that sit on our pages, sold by the week or by impressions.", [
@@ -520,7 +610,7 @@ function footer(s, base) {
 function cdFooter(s, base, mail) {
   const b = esc(base), beat = esc(s.beat || "news");
   const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`).join("");
-  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
+  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/editorial-policy">Editorial policy</a><a href="${b}/ads-disclosure">Advertising disclosure</a><a href="${b}/risk-disclaimer">Risk disclaimer</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 // Newsletter card; the preview shows real recent headlines, nothing invented.
 const nlForm = (s, id, h, p, heads = [], o = {}) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s, "Subscribe", o)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
@@ -571,7 +661,8 @@ function renderArticle(req, s, post, related, opts = {}) {
   const url = `${base}/${post.slug}`;
   const pub = post.published_at || post.created_at;
   const upd = post.updated_at || pub;
-  const desk = deskFor(s, post, d);
+  const op = opinionOf(d);
+  const desk = op ? "Opinion" : deskFor(s, post, d);
   const cx = s.id === "cr" ? coinsIn(post, d) : [];
   const sx = s.id === "ld" ? stocksIn(post, d) : [];
   const stockRow = sx.length ? `<div class="cxr"><span>Stocks in this story</span>${sx.map(([c, n, slug]) => `<a class="cx lv" data-s="${c}" href="${esc(base)}/${slug}" title="${esc(n)} stock news"><b>${c}</b><em>—</em><i>—</i></a>`).join("")}</div>` : "";
@@ -598,9 +689,9 @@ function renderArticle(req, s, post, related, opts = {}) {
   const log = (d.log || [[pub, "Published."]]).map(([t, x]) => `<li><time datetime="${esc(t)}">${esc(fmtET(t))}</time> ${esc(x)}</li>`).join("");
   const rel = related.map((r) => `<a class="rel" href="${esc(base)}/${esc(r.slug)}">${r.image_id ? `<img src="${imgBase(req, s)}/img/${esc(r.image_id)}" alt="" loading="lazy" width="320" height="180">` : ""}<span class="chip">${esc((s.id === "cr" && deskFor(s, r, {})) || s.section)}</span><b>${esc(r.title)}</b><span class="muted small">${esc(fmtET(r.published_at, { dateStyle: "medium" }))}</span></a>`).join("");
   const ld = [{
-    "@context": "https://schema.org", "@type": "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
+    "@context": "https://schema.org", "@type": op ? "OpinionNewsArticle" : "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
     image: img ? [img] : undefined, datePublished: pub, dateModified: upd, mainEntityOfPage: url,
-    author: s.editor ? { "@type": "Person", name: s.editor, url: `${base}/editor` } : { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
+    author: op ? { "@type": "Person", name: op.author, ...(op.url ? { url: op.url } : {}) } : s.editor ? { "@type": "Person", name: s.editor, url: `${base}/editor` } : { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
     publisher: { "@type": "Organization", name: s.name, url: `https://${s.domain}/` },
     citation: sources.map((x) => x.url), keywords: (d.tags || []).join(", "),
   }, {
@@ -612,25 +703,25 @@ function renderArticle(req, s, post, related, opts = {}) {
   if (faq.length) ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: String(f.a).replace(/\s*\[\d+\]/g, "") } })) });
   const head = `<meta property="og:type" content="article"><meta property="og:title" content="${esc(post.title)}"><meta property="og:description" content="${esc(d.meta_description || post.dek)}">${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ""}
 <link rel="alternate" type="application/rss+xml" href="${esc(base)}/feed.xml"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>`;
-  const by = `<b>${esc(s.name)}</b>${desk ? ` · ${esc(desk)} Desk` : ""}${s.editor ? ` · Edited by <a href="${esc(base)}/editor">${esc(s.editor)}</a>` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
+  const by = op ? `<b>Opinion</b> · By ${esc(op.author)}${op.role ? `, ${esc(op.role)}` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time> · ${read} min read` : `<b>${esc(s.name)}</b>${desk ? ` · ${esc(desk)} Desk` : ""}${s.editor ? ` · Edited by <a href="${esc(base)}/editor">${esc(s.editor)}</a>` : ""} · Published <time datetime="${esc(pub)}">${esc(fmtET(pub))}</time>${upd !== pub ? ` · Updated <time datetime="${esc(upd)}">${esc(fmtET(upd, { timeStyle: "short" }))}</time>` : ""} · ${read} min read`;
   const html = `${opts.banner || ""}<div class="prog" aria-hidden="true"><i></i></div>${header(s, base)}<main class="ag" id="main"><div>${sideAd(s, "tall")}</div><article class="art" data-url="${esc(url)}" data-title="${esc(`${post.title} | ${s.name}`)}"${opts.next ? ` data-next="${esc(base)}/${esc(opts.next.slug)}"` : ""}>
 <nav class="crumb" aria-label="Breadcrumb"><a href="https://${esc(s.domain)}/">Home</a> › <a href="${esc(base)}/">News</a> › ${desk ? `<a href="${esc(base)}/${deskSlug(desk)}">${esc(desk)}</a>` : `<span>${esc(s.section)}</span>`}</nav>
-<span class="chip">${esc(desk || s.section)}</span>${s.id === "cr" ? brk(pub) : ""}<h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
-<div class="by">${by}</div>${shareBar(url, post.title)}
+<span class="chip${op ? " op" : ""}">${esc(desk || s.section)}</span>${s.id === "cr" && !op ? brk(pub) : ""}<h1>${esc(post.title)}</h1><p class="dek">${esc(post.dek)}</p>
+<div class="by">${by}</div>${op ? `<p class="op-note"><b>Opinion.</b> ${esc(opinionNote(s, op))}</p>` : ""}${shareBar(url, post.title)}
 ${img ? `<figure><img src="${imgBase(req, s)}/img/${post.image_id}" alt="${esc(d.image_alt || post.title)}" width="1024" height="576"><figcaption>${esc(d.caption || "")} <span class="muted">${imgCredit(s, d)}</span></figcaption></figure>` : ""}
-${coinRow}${stockRow}<div class="kt"><b>Key takeaways</b><ul>${(d.takeaways || []).map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>
+${coinRow}${stockRow}${(d.takeaways || []).length ? `<div class="kt"><b>Key takeaways</b><ul>${d.takeaways.map((k) => `<li>${cite(k, sources.length)}</li>`).join("")}</ul></div>` : ""}
 <details class="toc"><summary>In this article</summary><ol>${toc}</ol></details>
 ${body}
 ${docBox(s, post, d)}
 ${faqHtml}
 ${topicLinks(base, opts.topics || [])}
-<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>
+${op ? `<details class="method"><summary>About this piece</summary><p>Opinion columns are written by the named author and read by ${esc(s.name)}'s editor before they run. ${esc(opinionNote(s, op))} Figures in the piece link to their sources.</p></details>` : `<details class="method"><summary>About this article</summary><p>Our system reads ${esc(s.beat)} coverage from established publishers every hour. A story is only written when at least three independent outlets report it. Every figure must appear in a cited source, and each draft passes automated checks for accuracy, originality and readability. Drafts that score highly on every check publish automatically; the rest wait for a human editor. Drafted with AI assistance from the sources listed. Not financial or professional advice.</p></details>`}
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
-<div class="srcs"><b>Sources</b><ol>${src}</ol></div>
-<div class="author">${s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
+${src ? `<div class="srcs"><b>Sources</b><ol>${src}</ol></div>` : ""}
+<div class="author">${op ? `<b>About the author</b><p>${esc(op.author)}${op.bio ? `: ${esc(op.bio)}` : ""}${op.url ? ` <a href="${esc(op.url)}" rel="nofollow noopener" target="_blank">Profile</a>` : ""}</p><p>Want to argue the other side? <a href="${esc(base)}/contribute">Pitch a response</a>.</p>` : s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
 ${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, related.map((r) => r.title), { form: "article", post: post.id, topic: desk })}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
-</article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${sideAd(s, "mini")}</nav></aside></main>
+</article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${related.length ? `<b class="rl-k">More stories</b><ol class="rl">${related.slice(0, 5).map((r) => `<li><a href="${esc(base)}/${esc(r.slug)}">${esc(r.title)}</a></li>`).join("")}</ol>` : ""}${sideAd(s, "mini")}</nav></aside></main>
 ${opts.next ? `<a class="more nx" href="${esc(base)}/${esc(opts.next.slug)}">Next story: ${esc(opts.next.title)}</a>` : ""}<script>${READ_JS}</script>
 <div class="band"><div class="band-in"><div class="band-art">${ART[promo(s).art] || ART.bars}</div><div><span class="sad-l">From ${esc(s.name)}</span><b>${esc(promo(s).h)}</b><p>${esc(promo(s).p || s.cta_p)}</p></div><div class="band-b"><a class="btn inv" href="${esc(utm(promo(s).url, s, "band"))}">${esc(promo(s).cta)}</a>${s.id === "bp" && BP_OFFER.book_url ? `<a class="btn inv ghost" href="${esc(BP_OFFER.book_url)}" rel="noopener">Book a call</a>` : ""}</div></div></div>
 ${footer(s, base)}${opts.prompt ? scrollPrompt(s, base, post.id, desk) : ""}`;
@@ -675,8 +766,8 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const groups = (DESKS[s.id] || []).map(([n]) => [n, below.filter((r) => deskFor(s, r, {}) === n)]).filter(([, l]) => l.length);
     const left = `<aside class="cd-left">${sm ? `<a class="cd-sm" href="${lnk(sm)}">${img(sm, 400, 225)}<b>${esc(sm.title)}</b></a>` : ""}<div class="cd-lat"><h2 class="kick">Latest news</h2>${latest.length ? `<ol>${latest.map((r) => `<li><a href="${lnk(r)}"><time datetime="${esc(r.published_at)}">${esc(ago(r.published_at))}</time>${brk(r.published_at)}<b>${esc(r.title)}</b></a></li>`).join("")}</ol>` : `<p class="muted">More stories are on the way.</p>`}</div></aside>`;
     const center = lead && `<div class="cd-c"><a class="cd-lead" href="${lnk(lead)}"><span class="chip">${esc(deskFor(s, lead, {}) || s.section)}</span>${brk(lead.published_at)}<h2>${esc(lead.title)}</h2><p>${esc(lead.dek)}</p>${when(lead)}${img(lead, 1024, 576, true)}</a>${trail.length ? `<div class="cd-tr">${trail.map((r) => `<a href="${lnk(r)}"><div>${brk(r.published_at)}<b>${esc(r.title)}</b>${r.dek ? `<p>${esc(r.dek)}</p>` : ""}${when(r)}</div>${img(r, 336, 189)}</a>`).join("")}</div>` : ""}</div>`;
-    const sideTop = s.id === "cr" ? `<section class="mo" id="mo" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coingecko.com/en/global-charts" rel="noopener" target="_blank">CoinGecko</a>. Updated hourly.</p></section><script>${MO_JS}</script>` : s.id === "ld" ? snapBox() : s.id === "ps" ? await ratesBox(req) : "";
-    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}${sideAd(s, "mini")}</aside></section>` : "";
+    const sideTop = s.id === "cr" ? `<section class="mo" id="mo" data-base="${esc(base)}" hidden><h2 class="kick">Market overview</h2><dl><div data-k="cap" hidden><dt>Total market cap</dt><dd><em>—</em><i>—</i></dd></div><div data-k="dom" hidden><dt>Bitcoin dominance</dt><dd><em>—</em></dd></div><div data-k="fng" hidden><dt>Fear &amp; Greed</dt><dd><em>—</em><small>—</small></dd><span class="mo-bar"><span></span></span></div></dl><p class="mo-src">Source: <a href="https://alternative.me/crypto/fear-and-greed-index/" rel="noopener" target="_blank">alternative.me Crypto Fear &amp; Greed Index</a>; <a href="https://www.coinlore.com/" rel="noopener" target="_blank">CoinLore</a>. Updated every minute.</p></section><script>${MO_JS}</script>` : s.id === "ld" ? snapBox() : s.id === "ps" ? await ratesBox(req) : "";
+    const hero = lead ? `<section class="cd-hero">${left}${center}<aside class="cd-side">${sideTop}${s.id === "cr" ? bloomPromo(esc, base) : ""}${nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}${s.id === "cr" ? "" : sideAd(s, "mini")}</aside></section>` : "";
     const rowsHtml = groups.map(([n, l]) => `<section class="cd-row" id="${deskId(n)}"><h2 class="kick"><a href="${esc(base)}/${deskSlug(n)}">${esc(n)}</a></h2><div class="cd-g">${l.slice(0, 4).map((r) => `<a href="${lnk(r)}">${img(r, 400, 225)}<b>${esc(r.title)}</b>${when(r)}</a>`).join("")}</div></section>`).join("");
     const coins = [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["BNB", "BNB"], ["DOGE", "Dogecoin"]];
     const exp = (extra = "") => DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}${extra}<a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : "";
@@ -684,7 +775,7 @@ async function renderIndex(req, env, s, page = 1, partial = false) {
     const mkFoot = `<p class="muted" data-at>Delayed quotes from Yahoo Finance.</p>`;
     const railLd = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Stocks</h2><ul>${["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "JPM"].map(stkRow).join("")}</ul>${mkFoot}</section>${sideAd(s, "tall")}${exp(`<h2 class="kick">Companies</h2><p class="cd-cn">${STK_CO.slice(0, 12).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p>`)}</aside>`;
     const railPs = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${["^GSPC", "^IXIC", "^DJI", "^TNX"].map(stkRow).join("")}</ul>${mkFoot}</section>${sideAd(s, "tall")}${exp()}</aside>`;
-    const railCr = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${coins.map(([c, n]) => `<li data-s="${c}"><a href="${esc(base)}/${n.toLowerCase()}"><b>${c}</b><small>${n}</small><em>$—</em><i>—</i></a></li>`).join("")}</ul><p class="muted">Live prices from Coinbase and CoinGecko.</p></section>${sideAd(s, "tall")}${DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}<h2 class="kick">Coins</h2><p class="cd-cn">${COINS.slice(0, 8).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p><a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : ""}</aside>`;
+    const railCr = `<aside class="cd-rr"><section class="cd-mk"><h2 class="kick">Markets</h2><ul>${coins.map(([c, n]) => `<li data-s="${c}"><a href="${esc(base)}/${n.toLowerCase()}"><b>${c}</b><small>${n}</small><em>$—</em><i>—</i></a></li>`).join("")}</ul><a class="mk-bl" href="${esc(base)}/bloom">See every coin in Market Bloom <span>→</span></a><p class="muted">Live · Coinbase · CoinLore</p></section>${DESKS[s.id] ? `<nav class="cd-ex"><h2 class="kick">Explore</h2>${DESKS[s.id].map(([n]) => `<a href="${esc(base)}/${deskSlug(n)}">${esc(n)} <span>→</span></a>`).join("")}<h2 class="kick">Coins</h2><p class="cd-cn">${COINS.slice(0, 8).map(([c, , slug]) => `<a href="${esc(base)}/${slug}">${c}</a>`).join("")}</p><a href="${esc(base)}/contribute">Write for us <span>→</span></a></nav>` : ""}${adSlot(s, base)}</aside>`;
     const rail = s.id === "ld" ? railLd : s.id === "ps" ? railPs : railCr;
     const h1 = `<h1 class="cd-h1">${esc(s.name)} News${page > 1 ? ` <span class="muted">· page ${page}</span>` : ""}</h1>`;
     cdBody = `${header(s, base)}<main class="idx cdh" id="main">${h1}${hero}${docGrid(s)}${rowsHtml}<div class="cd-riv"><div>${list || more ? `<h2 class="kick river-h">More news</h2>` : ""}<div class="feed" aria-live="polite">${feed}</div></div>${list || more ? rail : ""}</div>${front.length ? "" : nlForm(s, "", "The Daily Brief", `The day's ${s.beat}, with sources on every story.`, [], { form: "home" })}</main>${footer(s, base)}<script>${FEED_JS}</script>`;
@@ -711,6 +802,8 @@ async function renderSitemap(req, env, only) {
     urls.push(`<url><loc>${esc(base)}/</loc></url>`);
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
+    if (OPINION_SITES.has(s.id)) urls.push(`<url><loc>${esc(base)}/opinion</loc></url>`);
+    if (s.id === "cr") for (const t of ["prices", "convert", "learn"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
@@ -833,8 +926,9 @@ async function distribute(req, env, id) {
   try { await kwRepair(env, id); } catch {}
   const s = await getSite(env, post.site);
   if (!indexable(s)) return logDist(env, id, "all", "waiting", "No domain set (base_url empty), so nothing was pinged.");
-  // Social: queues rows only for platforms that are switched on with credentials; the cron posts them.
-  try { await enqueueSocial(env, s, post); } catch {}
+  // Social: queues rows only for platforms that are switched on with credentials, then posts them now
+  // (within each platform's gap and daily cap); whatever can't go now is picked up by the cron.
+  try { await publishSocial(env, s, post); } catch {}
   const base = siteBase(req, s), url = `${base}/${post.slug}`, host = new URL(base).host;
   const key = await indexNowKey(env);
   const jobs = [
@@ -899,6 +993,7 @@ const IC = {
   queue: ico('<path d="M4 6h16M4 12h16M4 18h10"/>'),
   mail: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
   users: ico('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.4 3.4-5.5 6.5-5.5s5.7 2.1 6.5 5.5M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.7.7 3 2.6 3.5 5.2"/>'),
+  pen: ico('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14 7 3 3"/>'),
   inbox: ico('<path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>'),
   gear: ico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   out: ico('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
@@ -932,6 +1027,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
     ["/admin/emails", "mail", "Emails", held ? `<span class="ct">${held}</span>` : ""],
     ["/admin/subscribers", "users", "Subscribers", ""],
     ["/admin/inquiries", "inbox", "Inquiries", inq ? `<span class="ct">${inq}</span>` : ""],
+    ["/admin/opinion", "pen", "New opinion column", ""],
     ["/admin/social", "share", "Social", sfail ? `<span class="ct">${sfail}</span>` : ""],
     ["/admin/sites", "gear", "Site settings", ""],
   ].map(([h, i, l, c]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ""}>${IC[i]}<span>${l}</span>${c}</a>`).join("");
@@ -1580,40 +1676,42 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 </table></td></tr></table></body></html>`;
 }
 
-const CONFIRM_CAP = 60; // per site, per hour
+const SIGNUP_IP_CAP = 5; // signups per IP, per hour
 const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
-const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND confirm_sent_at>?", s.id, hourAgo()))?.n || 0) >= CONFIRM_CAP;
 
-async function sendConfirm(env, s, row) {
-  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`);
-  await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
-  await env.DB.prepare("UPDATE subscribers SET confirm_sent_at=? WHERE rowid=?").bind(now(), row.id).run();
+// Does the domain accept mail? MX first, then the implicit A-record fallback. A DNS outage lets the signup through.
+async function hasMail(domain) {
+  const ask = async (type) => {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`, { headers: { accept: "application/dns-json" } });
+    if (!r.ok) throw new Error(`dns ${r.status}`);
+    const j = await r.json();
+    if (j.Status === 3) return false; // NXDOMAIN
+    return (j.Answer || []).some((x) => x.type === (type === "MX" ? 15 : 1) && !(type === "MX" && /^0 \.?$/.test(x.data)));
+  };
+  try { return (await ask("MX")) || (await ask("A")); } catch { return true; }
 }
 
-async function startSignup(env, s, email, { source, post, topic }) {
-  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status, confirm_sent_at FROM subscribers WHERE site=? AND email=?", s.id, email);
-  if (row?.status === "active" || row?.confirm_sent_at > hourAgo()) return;
-  let id = row?.id;
+// Single opt-in: a real-looking address goes straight onto the list and gets the welcome email with the free guide.
+async function startSignup(env, s, email, { source, post, topic, ip }) {
+  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status FROM subscribers WHERE site=? AND email=?", s.id, email);
+  if (row?.status === "active") return;
+  const at = now();
   if (row) {
-    await env.DB.prepare("UPDATE subscribers SET status='pending', source=?, source_post=?, topic=COALESCE(?,topic), confirm_sent_at=NULL WHERE rowid=?").bind(source, post, topic, id).run();
+    await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=?, source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=? WHERE rowid=?").bind(at, source, post, topic, ip, row.id).run();
   } else {
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic) VALUES (?,?,?,'pending',?,?,?)").bind(s.id, email, now(), source, post, topic).run();
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, confirmed_at, source, source_post, topic, ip_hash) VALUES (?,?,?,'active',?,?,?,?,?)").bind(s.id, email, at, at, source, post, topic, ip).run();
     if (!ins.meta?.changes) return;
-    id = ins.meta.last_row_id;
   }
-  if (senderReady(env, s) && !(await confirmCapped(env, s))) await sendConfirm(env, s, { id, email });
+  await queueWelcome(env, s, email);
 }
 
-// Confirmation mail that a cap or a send failure held back.
-async function sendPendingConfirms(env) {
-  const since = new Date(Date.now() - 2 * 864e5).toISOString();
-  for (const s of await allSites(env)) {
-    if (!senderReady(env, s)) continue;
-    const rows = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", s.id, since);
-    for (const r of rows) {
-      if (await confirmCapped(env, s)) break;
-      await sendConfirm(env, s, r).catch(() => {});
-    }
+// Signups left pending from the double opt-in days (or a confirm link never clicked) join the list and get their welcome.
+async function activatePending(env) {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const rows = await qa(env, "SELECT rowid id, site, email FROM subscribers WHERE status='pending' AND created_at>? ORDER BY rowid LIMIT 50", since);
+  for (const r of rows) {
+    const ok = await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=? WHERE rowid=? AND status='pending'").bind(now(), r.id).run();
+    if (ok.meta?.changes) await queueWelcome(env, await getSite(env, r.site), r.email).catch(() => {});
   }
 }
 
@@ -1681,7 +1779,12 @@ async function sendCampaign(env, c) {
         await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: r.email, subject: c.subject, html: emailHtml(s, c.kind, posts, u, x), text: emailText(s, c.kind, posts, u, x),
         headers: { "List-Unsubscribe": `<${u}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
       sent++;
-    } catch (e) { err = String(e?.message || e).slice(0, 200); }
+    } catch (e) {
+      err = String(e?.message || e).slice(0, 200);
+      // A hard rejection of this one address (not a config or quota problem) takes it off the list.
+      if (/recipient|mailbox|no such user|does not exist|invalid address|5\.1\.[0-9]|\b55[0-3]\b/i.test(err) && !/sender|from|domain not|quota|rate/i.test(err))
+        await env.DB.prepare("UPDATE subscribers SET status='bounced' WHERE rowid=?").bind(r.id).run().catch(() => {});
+    }
   }
   // Keep the provider's error on the campaign so a send that keeps failing shows up in /admin/emails instead of retrying silently.
   if (!sent) { await env.DB.prepare("UPDATE campaigns SET status='held', last_error=? WHERE id=?").bind(err, c.id).run(); return `Send failed: ${err}`; }
@@ -1734,6 +1837,7 @@ async function adminEmails(req, env) {
 }
 
 const SOCIAL_LABEL = { x: "X", linkedin: "LinkedIn Page", facebook: "Facebook Page", instagram: "Instagram", threads: "Threads", bluesky: "Bluesky", telegram: "Telegram channel", pinterest: "Pinterest", stocktwits: "StockTwits" };
+const SOCIAL_GLYPH = { x: "X", linkedin: "in", facebook: "f", instagram: "IG", threads: "@", bluesky: "B", telegram: "T", pinterest: "P", stocktwits: "ST" };
 const SOCIAL_STATUS = [["queued", "Queued"], ["held", "Held"], ["failed", "Failed"], ["posted", "Posted"], ["skipped", "Skipped"]];
 async function adminSocial(req, env, msg = "", bad = false) {
   env = await withAccounts(env);
@@ -1743,28 +1847,37 @@ async function adminSocial(req, env, msg = "", bad = false) {
   const byId = Object.fromEntries(sites.map((s) => [s.id, s]));
   const counts = Object.fromEntries((await qa(env, "SELECT status, COUNT(*) n FROM social_queue GROUP BY status")).map((r) => [r.status, r.n]));
   const rows = await qa(env, "SELECT q.*, p.title FROM social_queue q LEFT JOIN posts p ON p.id=q.post_id WHERE q.status=? ORDER BY q.id DESC LIMIT 150", status);
-  const chips = SOCIAL_STATUS.map(([t, l]) => `<a class="chip" href="/admin/social?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
+  const seg = SOCIAL_STATUS.map(([t, l]) => `<a href="/admin/social?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l}<span>${counts[t] || 0}</span></a>`).join("");
+  let liveN = 0, connN = 0;
   const cards = sites.map((s) => {
     const cfg = socialConfig(s);
-    const pfs = Object.keys(cfg.platforms).map((pf) => {
+    const keys = Object.keys(cfg.platforms);
+    let siteLive = 0;
+    const pfs = keys.map((pf) => {
       const pc = cfg.platforms[pf], has = !!creds(env, cfg, pf), live = isLive(env, cfg, pf);
       const row = accts[`${s.id}|${pf}`], st = accountStatus(row), app = missingApp(env, pf), base = "/admin/social", sp = `${esc(s.id)}/${pf}`;
-      const tag = live ? '<span class="tag ok">Live</span>' : !has ? '<span class="tag">Not connected</span>' : pc.on ? '<span class="tag warn">On · site paused</span>' : '<span class="tag">Off</span>';
-      const who = row?.pending ? `<span class="tag warn">${esc(st.text)}</span>` : row?.data ? `Connected as <b>${esc(row.account || pf)}</b>${st ? ` · <span class="tag ${st.state}">${esc(st.text)}</span>` : ""}` : has ? "Connected with a Worker secret" : app ? `Set ${esc(app)} first (SOCIAL_SETUP.md)` : "Not connected";
+      if (live) { siteLive++; liveN++; } if (has) connN++;
+      const tag = live ? '<span class="tag ok"><i class="soc-pulse"></i>Live</span>' : !has ? '<span class="tag">Not connected</span>' : pc.on ? '<span class="tag warn">Site paused</span>' : '<span class="tag">Off</span>';
+      const who = row?.pending ? `<span class="soc-st warn">${esc(st.text)}</span>`
+        : row?.data ? `<span class="soc-st ${st?.state || "ok"}">${esc(row.account || pf)}</span>${st && st.text.includes(" · ") ? `<span class="soc-sub">${esc(st.text.split(" · ").slice(1).join(" · "))}</span>` : ""}`
+        : has ? '<span class="soc-st ok">Worker secret</span>' : app ? `<span class="soc-sub">Needs ${esc(app)} · see SOCIAL_SETUP.md</span>` : '<span class="soc-sub">No account linked yet</span>';
       const conn = app && !FORM[pf] ? "" : row?.pending ? `<a class="b pri sm" href="${base}/pick/${sp}">Finish choosing</a>` : `<a class="b ${has ? "sec" : "pri"} sm" href="${base}/connect/${sp}">${row?.data ? "Reconnect" : "Connect"}</a>`;
-      const disc = row ? `<form class="il" method="post" action="${base}/disconnect/${sp}"><button class="b sec sm">Disconnect</button></form>` : "";
-      const btn = pc.on ? `<button class="b sec sm">Turn off</button>` : `<button class="b sec sm"${has ? "" : ' disabled title="Connect the account first"'}>Turn on</button>`;
-      return `<li class="row"><div><div class="meta"><b>${esc(SOCIAL_LABEL[pf] || pf)}</b> · ${tag}</div><p class="d">${who}</p></div><div class="acts">${conn}${disc}<form class="il" method="post" action="${base}/site/${sp}/${pc.on ? "off" : "on"}">${btn}</form></div></li>`;
+      const disc = row ? `<form class="il" method="post" action="${base}/disconnect/${sp}"><button class="b dng sm">Disconnect</button></form>` : "";
+      const name = esc(SOCIAL_LABEL[pf] || pf);
+      const sw = `<form class="il" method="post" action="${base}/site/${sp}/${pc.on ? "off" : "on"}"><button class="soc-sw" role="switch" aria-checked="${pc.on}" aria-label="${pc.on ? "Turn off" : "Turn on"} ${name}"${pc.on || has ? "" : ' disabled title="Connect the account first"'}><i></i></button></form>`;
+      return `<li class="soc-pf${live ? " is-live" : ""}"><div class="soc-pf-h"><span class="soc-gl" aria-hidden="true">${SOCIAL_GLYPH[pf] || name[0]}</span><div class="soc-pf-n"><b>${name}</b>${tag}</div>${sw}</div><div class="soc-who">${who}</div><div class="soc-acts">${conn}${disc}</div></li>`;
     }).join("");
     const kill = `<form class="il" method="post" action="/admin/social/site/${esc(s.id)}/${cfg.enabled ? "off" : "on"}"><button class="b ${cfg.enabled ? "sec" : "pri"} sm">${cfg.enabled ? "Pause all posting" : "Allow posting"}</button></form>`;
-    return `<section class="card"><div class="card-h"><h2><i class="dot" style="background:${esc(s.accent)}"></i> ${esc(s.name)} ${cfg.enabled ? '<span class="tag ok">Posting allowed</span>' : '<span class="tag bad">Paused</span>'}</h2>${kill}</div><ul class="rows">${pfs}</ul></section>`;
+    return `<section class="card soc-site" style="--acc:${esc(s.accent)}"><header class="soc-site-h"><span class="soc-av" aria-hidden="true">${esc((s.name || s.id)[0])}</span><div class="soc-site-n"><h2>${esc(s.name)}</h2><p>${siteLive} of ${keys.length} platforms live · ${cfg.enabled ? '<span class="soc-st ok">Posting allowed</span>' : '<span class="soc-st bad">Paused</span>'}</p></div>${kill}</header><ul class="soc-pfs">${pfs}</ul></section>`;
   }).join("");
   const list = rows.map((r) => { const s = byId[r.site] || { name: r.site, accent: "#888" }; return `<li class="row"><i class="bar" style="background:${esc(s.accent)}"></i><div><div class="meta"><b>${esc(s.name)}</b> · ${esc(SOCIAL_LABEL[r.platform] || r.platform)} · ${esc(ago(r.posted_at || r.tried_at || r.created_at))}${r.attempts ? ` · ${r.attempts}/${MAX_ATTEMPTS} tries` : ""}</div>
-<a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b sec sm">Skip</button></form>` : ""}</div></li>`; }).join("");
+<a class="t" href="/admin/p/${r.post_id}">${esc(r.title || `Post ${r.post_id}`)}</a><p class="d">${esc(r.text).replace(/\n/g, "<br>")}</p>${r.error ? `<p class="d"><span class="tag ${r.status === "held" ? "warn" : "bad"}">${esc(r.error)}</span></p>` : ""}</div><div class="acts">${["failed", "held", "skipped"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/retry/${r.id}"><button class="b sec sm">${r.status === "held" ? "Queue anyway" : "Retry"}</button></form>` : ""}${["queued", "failed", "held"].includes(r.status) ? `<form class="il" method="post" action="/admin/social/skip/${r.id}"><button class="b dng sm">Skip</button></form>` : ""}</div></li>`; }).join("");
   const retryAll = status === "failed" && counts.failed ? `<form class="il" method="post" action="/admin/social/retry-failed"><button class="b sec sm">Retry all failed</button></form>` : "";
-  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<p class="note info"><b>Everything starts off.</b> A platform posts only when its site allows posting, the account is connected, and the platform is turned on. Connect opens the platform's own login page; tokens are stored encrypted and renew automatically where the platform allows. Published stories queue one post per live platform; the 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p>`;
+  const stats = `<div class="stats soc-stats">${stat("Live platforms", liveN, `${connN} connected`)}${stat("Queued", counts.queued || 0, "waiting to send", "/admin/social?status=queued")}${stat("Held for review", counts.held || 0, "finance language check", "/admin/social?status=held")}${stat("Posted", counts.posted || 0, counts.failed ? `${counts.failed} failed` : "no failures", "/admin/social?status=posted")}</div>`;
+  const note = `${msg ? `<p class="note ${bad ? "bad" : "ok"}">${esc(msg)}</p>` : ""}<details class="soc-how"><summary><b>How posting works</b><span>Everything starts off. Three switches must be on.</span></summary><ol><li><b>Site allows posting.</b> The pause button on each site stops all its platforms at once.</li><li><b>Account connected.</b> Connect opens the platform's own login page. Tokens are stored encrypted and renew automatically where the platform allows.</li><li><b>Platform turned on.</b> The switch on each platform tile.</li></ol><p>Published stories queue one post per live platform. The 30-minute cron sends them one at a time within each platform's spacing and daily cap. Finance sites (CryptoBorne, LeapsDesk, PaySums) hold any post with price predictions or buy/sell language. Setup steps: SOCIAL_SETUP.md.</p></details>`;
+  const queue = `<section class="card soc-q"><header class="soc-q-h"><h2>Post queue</h2><nav class="soc-seg" aria-label="Filter by status">${seg}</nav>${retryAll}</header>${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section>`;
   return adminShell(env, "/admin/social", "Social", "Automatic posts to X, LinkedIn, Facebook, Instagram, Threads, Bluesky, Telegram, Pinterest and StockTwits.",
-    `${note}<nav class="chips">${chips}</nav><section class="card">${retryAll ? `<div class="card-h"><span></span>${retryAll}</div>` : ""}${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>Nothing here.</b>Posts appear when a story publishes on a site with a live platform.</p>'}</section><div class="sgrid">${cards}</div>`);
+    `<div class="soc">${note}${stats}${queue}<h2 class="soc-sec">Accounts by site</h2><div class="soc-sites">${cards}</div></div>`);
 }
 async function setSocial(env, siteId, fn) {
   const s = await getSite(env, siteId);
@@ -2010,6 +2123,12 @@ async function handle(req, env, ctx) {
     if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
     if (p === "/admin/inquiries") return html(await adminInquiries(env));
+    if (p === "/admin/opinion" && m === "GET") return html(await adminOpinion(env));
+    if (p === "/admin/opinion" && m === "POST") {
+      const r = await saveOpinion(env, await req.formData());
+      if (r.err) return html(await adminOpinion(env, esc(r.err), r.v), 400);
+      return new Response(null, { status: 303, headers: { location: `/admin/p/${r.id}` } });
+    }
     if (p === "/admin/emails") return html(await adminEmails(req, env));
     if (p === "/admin/social") { const sq = new URL(req.url).searchParams; return html(await adminSocial(req, env, sq.get("msg") || "", sq.get("bad") === "1")); }
     const cm = p.match(/^\/admin\/social\/(connect|pick|form|disconnect)\/([a-z0-9]+)\/([a-z]+)$/);
@@ -2098,10 +2217,22 @@ async function handle(req, env, ctx) {
     const f = await req.formData();
     const email = String(f.get("email") || "").trim().toLowerCase();
     const s = await getSite(env, String(f.get("site") || ""));
-    if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check your email address", body: `<main class="idx"><h1>That email address doesn't look right.</h1><p><a href="javascript:history.back()">Go back</a></p></main>`, noindex: true }), 400);
-    if (!isBot(f.get("hp_field"))) ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)) }).catch(() => {}));
-    const base = siteBase(req, s);
-    return html(shell({ s, title: "Check your email", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Check your email.</h1><p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
+    const base = s ? siteBase(req, s) : "";
+    const page = (h, p, code = 200) => html(shell({ s, title: h, noindex: true, body: `${s ? header(s, base) : ""}<main class="idx"><h1>${esc(h)}</h1>${p}</main>${s ? footer(s, base) : ""}` }), code);
+    const back = '<p><a href="javascript:history.back()">Go back</a></p>';
+    if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return page("That email address doesn't look right.", back, 400);
+    if (isBot(f.get("hp_field"))) return page("You're in.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
+    const fix = suggestEmail(email);
+    if (fix) {
+      const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("");
+      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none"><button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
+    }
+    if (isDisposable(email) || !(await hasMail(email.slice(email.lastIndexOf("@") + 1)))) return page("That address can't receive our emails.", `<p class="dek">Please use an inbox you check, like your personal or work email.</p>${back}`, 400);
+    const ip = req.headers.get("cf-connecting-ip") ? (await hmac(env, `ip|${req.headers.get("cf-connecting-ip")}`)).slice(0, 24) : null;
+    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND confirmed_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP)
+      return page("Too many signups from this connection.", `<p class="dek">Please try again in an hour.</p>${back}`, 429);
+    ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)), ip }).catch(() => {}));
+    return page("You're in.", `<p class="dek">${esc(email)} is on the ${esc(s.name)} Brief. Your welcome email with the free guide is on its way. It can take a few minutes, so check spam if you don't see it.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
   }
   let mm = p.match(/^\/img\/(\d+)$/);
   if (mm) {
@@ -2137,19 +2268,68 @@ async function handle(req, env, ctx) {
       if (!tp) return html(shell({ s, title: "Topic not found", body: `${header(s, base)}<main class="idx"><h1>Topic not found</h1><p><a href="${esc(base)}/">See the latest news</a></p></main>`, noindex: true }), 404);
       return html(shell({ s, title: `${tp.name} news | ${s.name}`, desc: tp.desc, canonical: `${base}/topic/${tm[1]}`, head: collectionLd(s, base, `${base}/topic/${tm[1]}`, `${tp.name} news`, tp.desc, tp.rows), body: tp.body, noindex: !indexable(s) || tp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
+    if (rest === "search") {
+      const base = siteBase(req, s), q = (url.searchParams.get("q") || "").trim().slice(0, 80);
+      const rows = q ? await searchRows(env, s.id, q) : [];
+      return html(shell({ s, title: q ? `${q} — search | ${s.name}` : `Search | ${s.name}`, desc: `Search ${s.name} News.`, noindex: true, body: `${header(s, base)}${searchBody({ esc, base, q, rows, when: (d) => fmtET(d) })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { "x-robots-tag": "noindex" });
+    }
+    if (s.id === "cr" && rest === "ticker.json") { // header ticker + market overview: CoinLore (keyless), edge-cached 60s
+      const cache = caches.default, key = new Request(url.origin + url.pathname);
+      const hit = await cache.match(key); if (hit) return hit;
+      const data = await tickerData();
+      const ok = Object.keys(data.p).length > 0;
+      const res = new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": ok ? "public, max-age=60" : "no-store", "access-control-allow-origin": "*" } });
+      if (ok) ctx?.waitUntil?.(cache.put(key, res.clone()));
+      return res;
+    }
+    if (s.id === "cr" && rest === "bloom.json") {
+      const cache = caches.default, key = new Request(url.origin + url.pathname + "?v=2");
+      ctx?.waitUntil?.(maybeCrawl(env).catch(() => {}).then(() => snapshot(env)).catch(() => {})); // backstop crawl; claims at most one run per 10 min; then the hourly Compass snapshot
+      const hit = await cache.match(key); if (hit) return hit;
+      const data = await bloomData(env), age = !data.coins.length ? 0 : data.complete ? 300 : 60; // never cache an empty list
+      const res = new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": age ? `public, max-age=${age}` : "no-store", "access-control-allow-origin": "*" } });
+      if (age) ctx?.waitUntil?.(cache.put(key, res.clone()));
+      return res;
+    }
+    if (s.id === "cr" && rest === "coin-chart.json") {
+      const sym = String(url.searchParams.get("s") || "").toUpperCase(), r = String(url.searchParams.get("r") || "").toLowerCase();
+      if (!COINS.some((c) => c[0] === sym) || !CHART_RANGES[r]) return new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } });
+      return edgeCached(req, `cc/${sym}/${r}`, CHART_RANGES[r][2], () => coinChart(sym, r));
+    }
+    if (s.id === "cr" && rest === "bloom") {
+      const base = siteBase(req, s);
+      return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
+    if (s.id === "cr" && rest === "compass-history.json") {
+      const data = await historyData(env).catch(() => ({ rows: [] }));
+      return new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "cache-control": "public, max-age=600", "access-control-allow-origin": "*" } });
+    }
+    if (s.id === "cr" && rest === "compass") {
+      const base = siteBase(req, s);
+      return html(shell({ s, title: `Market Compass: where crypto money is right now | ${s.name}`, desc: "Every cryptocurrency placed by its 7-day trend and its move today, so you can see at a glance how much of the market is leading, fading, lagging or reviving.", canonical: `${base}/compass`, noindex: !indexable(s), body: `${header(s, base)}${compassBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
+    if (s.id === "cr" && (rest === "prices" || rest === "convert" || rest === "learn")) {
+      const base = siteBase(req, s), canonical = `${base}/${rest}`;
+      const local = Object.fromEntries(COINS.map((c) => [c[0].toLowerCase(), c[2]]));
+      const page = rest === "learn" ? { title: `Crypto glossary: ${s.name} Learn`, desc: "Plain-English definitions of the crypto terms in the news, from airdrops and ETFs to staking and stablecoins.", head: learnLd(s, base), main: learnBody({ esc, base, s }) }
+        : rest === "prices" ? { title: `Crypto prices today: top 100 coins by market cap | ${s.name}`, desc: "Live prices for the 100 largest cryptocurrencies, with 1h, 24h and 7-day moves, market cap, volume and 7-day charts.", main: pricesBody({ esc, base, md: await marketData(env), local }) }
+        : { title: `Crypto to USD converter | ${s.name}`, desc: "Convert bitcoin, ether and the top 100 cryptocurrencies to US dollars and back at the latest price.", main: convertBody({ esc, base, md: await marketData(env) }) };
+      return html(shell({ s, title: page.title, desc: page.desc, canonical, head: page.head || "", noindex: !indexable(s), body: `${header(s, base)}${page.main}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=60" });
+    }
     if (rest === "guide") {
       const base = siteBase(req, s), m = MAGNETS[s.id];
       if (m?.url) return Response.redirect(m.url, 302);
       if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
-    const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`] }[rest];
+    const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`], "editorial-policy": [editorialPage, `Editorial policy | ${s.name}`, `How ${s.name} News sources, writes, checks and corrects its stories, and how it handles AI and conflicts of interest.`], "ads-disclosure": [adsPage, `Advertising disclosure | ${s.name}`, `How ${s.name} News is funded and how ads are labeled and kept apart from the news.`], "risk-disclaimer": [riskPage, `Risk disclaimer | ${s.name}`, `${s.name} News is not financial advice. Read the risks before acting on anything here.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const stk = s.id === "ld" && STK_CO.find((c) => c[2] === rest);
     if (stk) { const base = siteBase(req, s), sp = await stockPage(req, env, s, base, stk); return html(shell({ s, title: `${stk[1]} (${stk[0]}) stock news | ${s.name}`, desc: sp.dek, canonical: `${base}/${rest}`, head: sp.head, body: sp.body, noindex: !indexable(s) || sp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const coin = s.id === "cr" && COINS.find((c) => c[2] === rest);
-    if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    if (coin) { const base = siteBase(req, s), cp = await coinPage(req, env, s, base, coin); return html(shell({ s, title: `${coin[1]} (${coin[0]}) price, chart and news | ${s.name}`, desc: cp.dek, canonical: `${base}/${rest}`, head: cp.head, body: cp.body, noindex: !indexable(s) || cp.thin }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     const desk = deskByslug(s, rest);
     if (desk) { const base = siteBase(req, s); return html(shell({ s, title: `${desk[0]} news | ${s.name}`, desc: (DESK_DEK[s.id] || {})[desk[0]] || `The latest ${desk[0]} stories from ${s.name} News.`, canonical: `${base}/${rest}`, ...(await deskPage(req, env, s, base, desk[0])), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
+    if (rest === "opinion" && OPINION_SITES.has(s.id)) { const base = siteBase(req, s); return html(shell({ s, title: `Opinion | ${s.name}`, desc: `Signed opinion columns on ${s.beat || "crypto"}. The views are the authors' own.`, canonical: `${base}/opinion`, ...(await opinionPage(req, env, s, base)), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "advertise") { const base = siteBase(req, s); return html(shell({ s, title: `Advertise with ${s.name}`, desc: `Display, sponsored content and newsletter advertising on ${s.name}.`, canonical: `${base}/advertise`, body: await advertisePage(s, base, env), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
     if (rest === "contribute") {
       const base = siteBase(req, s);
@@ -2193,7 +2373,8 @@ export default {
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
-    ctx.waitUntil(sendPendingConfirms(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(activatePending(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(crawlMarket(env).catch(() => {}).then(() => snapshot(env)).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
 };

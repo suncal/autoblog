@@ -216,13 +216,33 @@ export const magnetFor = (s, base) => {
 export const guideBody = (s, m, signup) => `<main class="gd" id="main"><span class="eyebrow">Free guide · ${esc(s.name)}</span><h1>${esc(m.title)}</h1><p class="dek">${esc(m.pitch[0].toUpperCase() + m.pitch.slice(1))}.</p><button type="button" class="btn gd-print" onclick="window.print()">Print or save as PDF</button>${m.sections.map((x) => `<section><h2>${esc(x.h)}</h2><ul>${x.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></section>`).join("")}<section class="gd-src"><h2>Sources</h2><ul>${m.sources.map(([t, u]) => `<li><a href="${esc(u)}" rel="noopener">${esc(t)}</a></li>`).join("")}</ul><p class="nl-fine">${esc(m.note)}</p></section>${signup}</main>`;
 
 // The email that proves the address is real and its owner asked for the list.
-export const confirmEmail = (s, url) => {
+export const confirmEmail = (s, url, reminder = false) => {
   const F = "'Helvetica Neue',Helvetica,Arial,sans-serif", ac = esc(s.accent || "#1d5bd6"), name = esc(s.name);
   const m = MAGNETS[s.id];
   const gift = m ? ` Your free ${m.title} is on the next page.` : "";
   return {
-    subject: `Confirm your ${s.name} Brief signup`,
-    html: `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2;font-family:${F};color:#1a1a1a"><table role="presentation" width="100%" style="max-width:520px;margin:0 auto;background:#fff;border-radius:8px"><tr><td style="padding:28px"><p style="margin:0 0 12px;font-size:20px;font-weight:700">Confirm your email</p><p style="margin:0 0 20px;font-size:16px;line-height:1.5">Tap the button to start getting the ${name} Brief.${esc(gift)}</p><p style="margin:0 0 20px"><a href="${esc(url)}" style="display:inline-block;background:${ac};color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:6px">Yes, sign me up</a></p><p style="margin:0;font-size:14px;line-height:1.5;color:#555">If you didn't ask for this, ignore this email. We won't send you anything else.</p><p style="margin:18px 0 0;font-size:12px;line-height:1.5;color:#777">${name} · ${esc(s.postal_address || "")}</p></td></tr></table></body></html>`,
-    text: `Confirm your email to start getting the ${s.name} Brief.${gift}\n\n${url}\n\nIf you didn't ask for this, ignore this email. We won't send you anything else.\n\n${s.name} · ${s.postal_address || ""}`,
+    subject: reminder ? `Reminder: confirm your ${s.name} Brief signup` : `Confirm your ${s.name} Brief signup`,
+    html: `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4f4f2;font-family:${F};color:#1a1a1a"><table role="presentation" width="100%" style="max-width:520px;margin:0 auto;background:#fff;border-radius:8px"><tr><td style="padding:28px"><p style="margin:0 0 12px;font-size:20px;font-weight:700">${reminder ? "Still want the Brief?" : "Confirm your email"}</p><p style="margin:0 0 20px;font-size:16px;line-height:1.5">${reminder ? "You signed up a couple of days ago but haven't confirmed yet. " : ""}Tap the button to start getting the ${name} Brief.${esc(gift)}</p><p style="margin:0 0 20px"><a href="${esc(url)}" style="display:inline-block;background:${ac};color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:6px">Yes, sign me up</a></p><p style="margin:0;font-size:14px;line-height:1.5;color:#555">${reminder ? "This is the only reminder. If you didn't ask for this, ignore it and we won't email you again." : "If you didn't ask for this, ignore this email. We'll send one reminder at most, then nothing else."}</p><p style="margin:18px 0 0;font-size:12px;line-height:1.5;color:#777">${name} · ${esc(s.postal_address || "")}</p></td></tr></table></body></html>`,
+    text: `${reminder ? "Reminder: you haven't confirmed yet. " : ""}Confirm your email to start getting the ${s.name} Brief.${gift}\n\n${url}\n\n${reminder ? "This is the only reminder. If you didn't ask for this, ignore it and we won't email you again." : "If you didn't ask for this, ignore this email. We'll send one reminder at most, then nothing else."}\n\n${s.name} · ${s.postal_address || ""}`,
   };
+};
+
+// Single opt-in safeguards: catch common domain typos and throwaway inboxes before an address joins the list.
+const TYPOS = {
+  "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gamil.com": "gmail.com", "gmali.com": "gmail.com", "gnail.com": "gmail.com", "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmail.cm": "gmail.com", "gmaill.com": "gmail.com", "gmal.com": "gmail.com", "gmail.om": "gmail.com", "gmail.comm": "gmail.com", "gmsil.com": "gmail.com",
+  "yahooo.com": "yahoo.com", "yaho.com": "yahoo.com", "yahoo.co": "yahoo.com", "yahoo.con": "yahoo.com", "yhoo.com": "yahoo.com", "tahoo.com": "yahoo.com",
+  "hotmial.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.co": "hotmail.com", "hotmail.con": "hotmail.com", "hotmal.com": "hotmail.com", "homail.com": "hotmail.com",
+  "outlok.com": "outlook.com", "outloo.com": "outlook.com", "outlook.co": "outlook.com", "outlook.con": "outlook.com", "outllok.com": "outlook.com",
+  "iclod.com": "icloud.com", "icloud.co": "icloud.com", "icloud.con": "icloud.com", "icoud.com": "icloud.com", "iclould.com": "icloud.com",
+  "aol.co": "aol.com", "aol.con": "aol.com", "protonmail.co": "protonmail.com", "comcast.ner": "comcast.net", "verizon.ner": "verizon.net", "att.ner": "att.net",
+};
+export const suggestEmail = (email) => {
+  const at = email.lastIndexOf("@"), d = email.slice(at + 1);
+  return TYPOS[d] ? `${email.slice(0, at)}@${TYPOS[d]}` : null;
+};
+
+const DISPOSABLE = new Set(("mailinator.com guerrillamail.com guerrillamail.net guerrillamail.org sharklasers.com grr.la 10minutemail.com 10minutemail.net tempmail.com temp-mail.org temp-mail.io tempmail.net tempmailo.com tempr.email throwawaymail.com yopmail.com yopmail.net yopmail.fr getnada.com nada.email dispostable.com trashmail.com trashmail.net maildrop.cc mailnesia.com mintemail.com mohmal.com fakeinbox.com spamgourmet.com mailcatch.com emailondeck.com getairmail.com burnermail.io inboxkitten.com mailpoof.com moakt.com tmail.ws tmpmail.org tmpmail.net discard.email spambox.us mytemp.email 33mail.com mailsac.com harakirimail.com mvrht.com emailfake.com fakemail.net 1secmail.com 1secmail.org 1secmail.net linshiyouxiang.net mail.tm dropmail.me tempinbox.com spam4.me").split(" "));
+export const isDisposable = (email) => {
+  const d = email.slice(email.lastIndexOf("@") + 1);
+  return DISPOSABLE.has(d) || [...DISPOSABLE].some((x) => d.endsWith(`.${x}`));
 };

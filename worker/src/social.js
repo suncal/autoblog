@@ -231,7 +231,14 @@ export async function enqueueSocial(env, s, post) {
   return n;
 }
 
-// Cron: one platform at a time, at most one post per site+platform per run, inside each platform's gap and daily cap.
+// Publish path: queue, then post straight away so social goes out with the story, not on the next cron.
+// Gaps and daily caps still apply; anything that can't go now waits for the cron.
+export async function publishSocial(env, s, post, opts) {
+  const n = await enqueueSocial(env, s, post);
+  return n ? processSocial(env, opts) : [];
+}
+
+// Cron (and publishSocial): newest story first, one platform at a time, at most one post per site+platform per run, inside each platform's gap and daily cap.
 export async function processSocial(env, { adapters = ADAPTERS, now = Date.now() } = {}) {
   env = await withAccounts(env);
   const sites = (await env.DB.prepare("SELECT * FROM sites").all()).results;
@@ -241,7 +248,7 @@ export async function processSocial(env, { adapters = ADAPTERS, now = Date.now()
   await env.DB.prepare("UPDATE social_queue SET status='failed', error='Interrupted while posting' WHERE status='posting' AND tried_at < ?").bind(iso(now - 15 * 60e3)).run();
   await env.DB.prepare("UPDATE social_queue SET status='skipped', error='Story was more than 48h old before it could post' WHERE (status='queued' OR (status='failed' AND attempts<?)) AND created_at < ?").bind(MAX_ATTEMPTS, iso(now - STALE_MS)).run();
   for (const pf of Object.keys(PLATFORMS)) {
-    const rows = (await env.DB.prepare("SELECT * FROM social_queue WHERE platform=? AND (status='queued' OR (status='failed' AND attempts<?)) ORDER BY id").bind(pf, MAX_ATTEMPTS).all()).results;
+    const rows = (await env.DB.prepare("SELECT * FROM social_queue WHERE platform=? AND (status='queued' OR (status='failed' AND attempts<?)) ORDER BY id DESC").bind(pf, MAX_ATTEMPTS).all()).results;
     const done = new Set();
     for (const row of rows) {
       if (done.has(row.site)) continue;
@@ -255,7 +262,9 @@ export async function processSocial(env, { adapters = ADAPTERS, now = Date.now()
       const claim = await env.DB.prepare("UPDATE social_queue SET status='posting', attempts=attempts+1, tried_at=? WHERE id=? AND status IN ('queued','failed')").bind(iso(now), row.id).run();
       if (!claim.meta?.changes) continue;
       const c = creds(env, cfg, pf);
-      const post = (await env.DB.prepare("SELECT title, dek, status FROM posts WHERE id=?").bind(row.post_id).first()) || {};
+      // post_id 0 is a site-level post (an intro, an announcement): the link card shows the site itself, not a story.
+      const post = row.post_id > 0 ? (await env.DB.prepare("SELECT title, dek, status FROM posts WHERE id=?").bind(row.post_id).first()) || {}
+        : { title: s.name, dek: `The day's ${s.beat}, sourced and edited.`, status: "published" };
       if (post.status !== "published") {
         await env.DB.prepare("UPDATE social_queue SET status='skipped', error='Story is no longer published' WHERE id=?").bind(row.id).run();
         continue;

@@ -325,3 +325,34 @@ test("process: stale rows skip, stuck 'posting' rows release, unpublished storie
   await S.processSocial(t.env, { adapters: fakeAdapters(log) });
   assert.ok(rows(t.DB).every((x) => x.status === "posted" && x.attempts === 2));
 });
+
+test("publishSocial: posts the moment a story publishes, newest first, gap still holds", async () => {
+  const { DB, env, site } = setup();
+  const log = [], t0 = Date.now();
+  await S.publishSocial(env, site, addPost(DB, 1), { adapters: fakeAdapters(log), now: t0 });
+  assert.deepEqual(log.map((l) => l.pf).sort(), ["telegram", "x"], "posted with no cron wait");
+  await S.publishSocial(env, site, addPost(DB, 2), { adapters: fakeAdapters(log), now: t0 + 5 * 60e3 });
+  assert.equal(log.length, 2, "inside both gaps: waits for the cron");
+  const p3 = addPost(DB, 3);
+  await S.publishSocial(env, site, p3, { adapters: fakeAdapters(log), now: t0 + 11 * 60e3 });
+  assert.equal(log.length, 3);
+  assert.match(log[2].p.url, /story-3/, "newest story goes first");
+  assert.deepEqual(await S.publishSocial(env, site, p3, { adapters: fakeAdapters(log), now: t0 + 30 * 60e3 }), [], "already queued: no extra run");
+});
+
+test("publishSocial: nothing posts when switched off (the deployed default)", async () => {
+  const { DB, env, site } = setup(JSON.stringify({ enabled: false, platforms: { x: { on: true } } }));
+  const log = [];
+  assert.deepEqual(await S.publishSocial(env, site, addPost(DB, 1), { adapters: fakeAdapters(log) }), []);
+  assert.equal(log.length, 0);
+});
+
+test("process: a site-level row (post_id 0) posts with the site itself on the link card", async () => {
+  const { DB, env } = setup();
+  DB.raw.prepare("INSERT INTO social_queue (site,post_id,platform,status,text,url,image,created_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run("bp", 0, "telegram", "queued", "Hello 👋", "https://news.ex.com/", "", new Date().toISOString());
+  const log = [];
+  await S.processSocial(env, { adapters: fakeAdapters(log) });
+  assert.equal(log.length, 1); assert.equal(log[0].p.title, "Site"); assert.equal(log[0].p.text, "Hello 👋");
+  assert.equal(rows(DB)[0].status, "posted");
+});
