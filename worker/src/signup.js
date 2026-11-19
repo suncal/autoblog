@@ -48,36 +48,48 @@ export const MAGNETS = {
     note: "General information, not tax advice. Rules vary by state and by situation, so check a current source or a tax professional before acting.",
   },
   cr: {
-    title: "Crypto Wallet Safety Checklist",
-    pitch: "the checks that stop most crypto losses, plus the tax records worth keeping",
+    title: "Form 1099-DA Checklist for US Crypto Holders",
+    pitch: "what to check on your Form 1099-DA before you file, with the IRS rule behind every step",
     sections: [
-      { h: "Protect the keys", items: [
-        "Write your recovery phrase on paper or metal. Never photograph it, store it in the cloud or type it into a website.",
-        "No real support agent will ever ask for your recovery phrase. Anyone who does is a scammer.",
-        "Buy hardware wallets directly from the manufacturer, and set them up yourself.",
-        "Keep long-term holdings in a separate wallet from the one you use to try new apps.",
+      { h: "What the form is", items: [
+        "Form 1099-DA is the form crypto brokers, such as US exchanges, use to report your digital asset sales and swaps to you and to the IRS.",
+        "Brokers must report gross proceeds for sales from 1 January 2025 onward. Your first forms covered the 2025 tax year.",
+        "For sales from 2026 onward, brokers must also report your cost basis, but only for coins that count as covered securities.",
+        "The IRS treats digital assets as property, so selling, swapping or spending them can create a gain or loss you report.",
       ] },
-      { h: "Before you send anything", items: [
-        "Check the whole address, not only the first and last characters. Scammers create lookalike addresses.",
-        "Send a small test transaction before a large transfer.",
-        "Confirm the network matches on both sides. Funds sent on the wrong network can be lost.",
-        "Read what a signature request is asking for. If you don't understand it, reject it.",
+      { h: "Why basis can be missing", items: [
+        "A coin is covered only if you bought it after 2025 in that broker's custodial account and kept it there until you sold.",
+        "Coins bought before 2026, or moved in from another wallet or exchange, are noncovered. The broker doesn't have to report their basis, so your form may show proceeds with no cost.",
+        "Without a basis, proceeds can look like pure profit. You show your real cost on Form 8949 from your own records.",
+        "Brokers may report some stablecoin and NFT sales as one yearly total. Small totals may not be reported at all: up to $10,000 for qualifying stablecoins and $600 for NFTs, per broker.",
       ] },
-      { h: "Lock down your accounts", items: [
-        "Use a unique password and an authenticator app or hardware key. Avoid SMS codes where you can.",
-        "Bookmark the exchanges and apps you use. Don't reach them through ads or links in messages.",
-        "Review and remove token approvals you no longer need.",
-        "Treat guaranteed returns, urgent deadlines and strangers offering to help as warning signs.",
+      { h: "Check each form against your records", items: [
+        "Match every sale on the form to a trade in your own records: date, coin, amount and proceeds.",
+        "Check the term. Coins held more than one year are long-term, which is usually taxed at lower rates.",
+        "Look for transfers between your own wallets that show up as sales. Moving coins between wallets you own generally isn't a sale.",
+        "If something looks wrong, ask the broker for a corrected form, and keep a copy of what you sent.",
       ] },
-      { h: "Records to keep for US taxes", items: [
-        "The IRS treats digital assets as property, so selling or swapping can be a taxable event.",
-        "For every trade, keep the date, amount, what you paid and the value when you sold or swapped.",
-        "Moving coins between your own wallets generally isn't a sale, but keep a record of it.",
-        "Staking and mining rewards are generally taxed as income when you receive them.",
+      { h: "Report it on Form 8949", items: [
+        "Use boxes G, H or I for short-term digital asset sales, and boxes J, K or L for long-term ones.",
+        "G and J: basis reported to the IRS. H and K: basis not reported. I and L: no Form 1099-DA at all, such as self-custody wallet trades.",
+        "Sales the form doesn't cover still count. Trades in your own wallet and on platforms that don't send a 1099-DA are yours to report.",
+        "Form 1099-DA reports sales, not income. Staking, mining and other rewards are income you report yourself.",
+      ] },
+      { h: "Records to keep from today", items: [
+        "Since 1 January 2025 the IRS expects basis to be tracked wallet by wallet, not pooled across all your accounts.",
+        "For every buy, keep the date, amount, price in US dollars, fees and which wallet or account it went into.",
+        "For every sale or swap, keep the date, amount, value in US dollars and fees.",
+        "Export your exchange history every year. Platforms close, merge and delete old data.",
       ] },
     ],
-    sources: [["IRS: Digital assets", "https://www.irs.gov/filing/digital-assets"], ["FBI Internet Crime Complaint Center", "https://www.ic3.gov/"]],
-    note: "General information, not financial or tax advice. Crypto assets are volatile and you can lose money.",
+    sources: [
+      ["IRS: About Form 1099-DA", "https://www.irs.gov/forms-pubs/about-form-1099-da"],
+      ["IRS: Instructions for Form 1099-DA", "https://www.irs.gov/instructions/i1099da"],
+      ["IRS: Instructions for Form 8949", "https://www.irs.gov/instructions/i8949"],
+      ["IRS: Digital assets", "https://www.irs.gov/filing/digital-assets"],
+      ["IRS Rev. Proc. 2024-28: wallet-by-wallet basis", "https://www.irs.gov/pub/irs-drop/rp-24-28.pdf"],
+    ],
+    note: "General information from IRS pages, not tax, legal or investment advice. Rules and forms change each year, so check the linked IRS pages or a tax professional before you file.",
   },
   as: {
     title: "Employment Green Card Timeline",
