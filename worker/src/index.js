@@ -11,7 +11,7 @@ import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
 import { compassBody, snapshot, historyData } from "./compass.js";
 import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
-import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
+import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable, confirmEmail } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -71,12 +71,15 @@ const analyticsTags = (s) => {
     + (a.cf ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${a.cf}"}'></script>` : "");
 };
 
+let TS_KEY = ""; // Turnstile site key, set from env at the start of each request
+const tsWidget = () => TS_KEY ? `<div class="cf-turnstile" data-sitekey="${esc(TS_KEY)}" data-appearance="interaction-only"></div>` : "";
+const tsScript = () => TS_KEY ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : "";
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${BING_VERIFY[s?.id] ? `<meta name="msvalidate.01" content="${BING_VERIFY[s.id]}">` : ""}${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
-<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${analyticsTags(s)}${head}</head>
+<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${analyticsTags(s)}${tsScript()}${head}</head>
 <body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
 }
 
@@ -601,7 +604,7 @@ function contributePage(s, base, kind, msg = "", format = "") {
 <p class="nl-fine">Guest articles go through the same sourcing and fact checks as our own stories. Sponsored placements are always labeled as ads. We use your details only to reply.</p></form></main>${footer(s, base)}`;
 }
 const NL_FINE = "Free. We use your address only for the Brief and never share it.";
-const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">${esc(btn)}</button></form>`;
+const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe" onsubmit="this.el.value=Math.round(performance.now())"><input type="hidden" name="el" value=""><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address">${tsWidget()}<button class="btn">${esc(btn)}</button></form>`;
 const deskNames = (s) => (DESKS[s.id] || []).map(([n]) => n);
 const offerLine = (s, m) => m.url ? `Get ${m.pitch}, plus the day's ${s.beat || "news"} in five minutes.` : `The guide covers ${m.pitch}. You also get the day's ${s.beat || "news"} in five minutes, with sources on every story.`;
 const SP_JS = `(function(){var K="sp_off",e=document.getElementById("sp");if(!e)return;function g(){try{return +localStorage.getItem(K)||0}catch(x){return 0}}function o(){try{localStorage.setItem(K,Date.now()+12096e5)}catch(x){}}if(g()>Date.now())return;function c(){var d=document.documentElement,m=d.scrollHeight-innerHeight;if(m>0&&scrollY/m>.55){e.hidden=false;removeEventListener("scroll",c)}}addEventListener("scroll",c,{passive:true});e.querySelector(".sp-x").onclick=function(){o();e.hidden=true};e.querySelector("form").addEventListener("submit",o)})();`;
@@ -1685,6 +1688,14 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 }
 
 const SIGNUP_IP_CAP = 5; // signups per IP, per hour
+const MIN_FILL_MS = 3000; // a real person takes longer than this from page load to submit
+async function turnstileOk(env, token, ip) {
+  if (!token) return false;
+  const body = new FormData();
+  body.append("secret", env.TURNSTILE_SECRET); body.append("response", String(token));
+  if (ip) body.append("remoteip", ip);
+  try { return !!(await (await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body })).json()).success; } catch { return false; }
+}
 const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
 
 // Does the domain accept mail? MX first, then the implicit A-record fallback. A DNS outage lets the signup through.
@@ -1699,27 +1710,39 @@ async function hasMail(domain) {
   try { return (await ask("MX")) || (await ask("A")); } catch { return true; }
 }
 
-// Single opt-in: a real-looking address goes straight onto the list and gets the welcome email with the free guide.
-async function startSignup(env, s, email, { source, post, topic, ip }) {
-  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status FROM subscribers WHERE site=? AND email=?", s.id, email);
-  if (row?.status === "active") return;
-  const at = now();
-  if (row) {
-    await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=?, source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=? WHERE rowid=?").bind(at, source, post, topic, ip, row.id).run();
-  } else {
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, confirmed_at, source, source_post, topic, ip_hash) VALUES (?,?,?,'active',?,?,?,?,?)").bind(s.id, email, at, at, source, post, topic, ip).run();
-    if (!ins.meta?.changes) return;
-  }
-  await queueWelcome(env, s, email);
+const CONFIRM_CAP = 60; // confirmation emails per site, per hour
+const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND confirm_sent_at>?", s.id, hourAgo()))?.n || 0) >= CONFIRM_CAP;
+async function sendConfirm(env, s, row) {
+  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`, false);
+  await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
+  await env.DB.prepare("UPDATE subscribers SET confirm_sent_at=? WHERE rowid=?").bind(now(), row.id).run();
 }
 
-// Signups left pending from the double opt-in days (or a confirm link never clicked) join the list and get their welcome.
-async function activatePending(env) {
-  const since = new Date(Date.now() - 30 * 864e5).toISOString();
-  const rows = await qa(env, "SELECT rowid id, site, email FROM subscribers WHERE status='pending' AND created_at>? ORDER BY rowid LIMIT 50", since);
+// Double opt-in: a signup is pending until the confirmation link is clicked; only then does it join the list and get the welcome.
+// Suppressed and unsubscribed addresses are never revived from the public form.
+async function startSignup(env, s, email, { source, post, topic, ip }) {
+  const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status, confirm_sent_at FROM subscribers WHERE site=? AND email=?", s.id, email);
+  if (row && row.status !== "pending") return;
+  if (row?.confirm_sent_at && row.confirm_sent_at > hourAgo()) return;
+  let id = row?.id;
+  if (row) {
+    await env.DB.prepare("UPDATE subscribers SET source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=? WHERE rowid=?").bind(source, post, topic, ip, row.id).run();
+  } else {
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic, ip_hash) VALUES (?,?,?,'pending',?,?,?,?)").bind(s.id, email, now(), source, post, topic, ip).run();
+    if (!ins.meta?.changes) return;
+    id = ins.meta.last_row_id;
+  }
+  if (senderReady(env, s) && !(await confirmCapped(env, s))) await sendConfirm(env, s, { id, email });
+}
+
+// Pending signups whose confirmation email was held (cap or sender not ready) get it on the next cron run. No reminders.
+async function sendPendingConfirms(env) {
+  const since = new Date(Date.now() - 2 * 864e5).toISOString();
+  const rows = await qa(env, "SELECT rowid id, site, email FROM subscribers WHERE status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", since);
   for (const r of rows) {
-    const ok = await env.DB.prepare("UPDATE subscribers SET status='active', confirmed_at=? WHERE rowid=? AND status='pending'").bind(now(), r.id).run();
-    if (ok.meta?.changes) await queueWelcome(env, await getSite(env, r.site), r.email).catch(() => {});
+    const s = await getSite(env, r.site);
+    if (!s || !senderReady(env, s) || (await confirmCapped(env, s))) continue;
+    await sendConfirm(env, s, r).catch(() => {});
   }
 }
 
@@ -2229,18 +2252,23 @@ async function handle(req, env, ctx) {
     const page = (h, p, code = 200) => html(shell({ s, title: h, noindex: true, body: `${s ? header(s, base) : ""}<main class="idx"><h1>${esc(h)}</h1>${p}</main>${s ? footer(s, base) : ""}` }), code);
     const back = '<p><a href="javascript:history.back()">Go back</a></p>';
     if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return page("That email address doesn't look right.", back, 400);
-    if (isBot(f.get("hp_field"))) return page("You're in.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
+    if (isBot(f.get("hp_field"))) return page("Check your email.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
+    // Bots post straight to /subscribe: no page-load timer, or submitted within 3s of the page loading.
+    const el = Number(f.get("el"));
+    if (!(el >= MIN_FILL_MS)) return page("Please try again.", `<p class="dek">Something went wrong with the form. Reload the page and sign up again.</p>${back}`, 400);
+    if (env.TURNSTILE_SECRET && !(await turnstileOk(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip"))))
+      return page("Please try again.", `<p class="dek">We couldn't confirm you're a person. Reload the page and sign up again.</p>${back}`, 400);
     const fix = suggestEmail(email);
     if (fix) {
-      const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("");
-      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none"><button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
+      const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("") + `<input type="hidden" name="el" value="${esc(String(f.get("el") || ""))}">`;
+      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none">${tsWidget()}<button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
     }
     if (isDisposable(email) || !(await hasMail(email.slice(email.lastIndexOf("@") + 1)))) return page("That address can't receive our emails.", `<p class="dek">Please use an inbox you check, like your personal or work email.</p>${back}`, 400);
     const ip = req.headers.get("cf-connecting-ip") ? (await hmac(env, `ip|${req.headers.get("cf-connecting-ip")}`)).slice(0, 24) : null;
-    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND confirmed_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP)
+    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND created_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP)
       return page("Too many signups from this connection.", `<p class="dek">Please try again in an hour.</p>${back}`, 429);
     ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)), ip }).catch(() => {}));
-    return page("You're in.", `<p class="dek">${esc(email)} is on the ${esc(s.name)} Brief. Your welcome email with the free guide is on its way. It can take a few minutes, so check spam if you don't see it.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
+    return page("Check your email.", `<p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
   }
   let mm = p.match(/^\/img\/(\d+)$/);
   if (mm) {
@@ -2370,6 +2398,7 @@ async function handle(req, env, ctx) {
 
 export default {
   async fetch(req, env, ctx) {
+    TS_KEY = env.TURNSTILE_SITE_KEY || "";
     try { return await handle(req, env, ctx); }
     catch (e) { return json({ error: String(e?.message || e) }, 500); }
   },
@@ -2381,7 +2410,7 @@ export default {
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
-    ctx.waitUntil(activatePending(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
+    ctx.waitUntil(sendPendingConfirms(env).catch(() => {}).then(() => sendHeld(env, "welcome")).then(() => sendHeld(env, "brief")).catch(() => {}));
     ctx.waitUntil(crawlMarket(env).catch(() => {}).then(() => snapshot(env)).catch(() => {}));
     ctx.waitUntil(refreshDue(env).catch(() => {}).then(() => processSocial(env)).catch(() => {}));
   },
