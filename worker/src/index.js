@@ -1562,7 +1562,8 @@ async function rankJobs(env, engines, limit = RANK_PER_RUN) {
   for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) jobs.push(l[i]);
   if (!jobs.length) return { ctx, pick: [] };
   // never-checked and last-failed jobs first (in round-robin order), then the least recently checked
-  const last = Object.fromEntries((await qa(env, "SELECT site, lower(query) query, engine, MAX(at) at, url FROM gn_ranks GROUP BY site, lower(query), engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, String(r.url || "").startsWith("error:") ? "" : r.at]));
+  // rank_last keeps one row per (site, query, engine): reading it costs ~1k rows, not the whole gn_ranks history
+  const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, at, ok FROM rank_last")).map((r) => [`${r.site}|${r.query}|${r.engine}`, r.ok ? r.at : ""]));
   const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, limit).map((x) => x[2]);
   return { ctx, pick };
 }
@@ -1594,15 +1595,20 @@ function rankMatch(e, c, text) {
 async function rankSave(env, at, sid, q, e, found) {
   if (found?.error) {
     const err = String(found.error).slice(0, 80);
-    const ok = await env.DB.prepare("SELECT 1 FROM gn_ranks WHERE site=? AND lower(query)=lower(?) AND engine=? AND url NOT LIKE 'error:%' AND at>? LIMIT 1")
-      .bind(sid, q, e, new Date(Date.now() - 86400000).toISOString()).first();
+    const ok = await env.DB.prepare("SELECT 1 FROM rank_last WHERE site=? AND query=? AND engine=? AND ok=1 AND at>?")
+      .bind(sid, String(q).toLowerCase(), e, new Date(Date.now() - 86400000).toISOString()).first();
     if (ok) return; // keep showing the last good result; the job is retried on its normal turn
-    return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
+    await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
       .bind(sid, at, q, `check failed: ${err}`, e, `error:${err}`).run();
+    return rankMark(env, at, sid, q, e, 0);
   }
-  return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
+  await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
     .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
+  return rankMark(env, at, sid, q, e, 1);
 }
+
+const rankMark = (env, at, sid, q, e, ok) => env.DB.prepare("INSERT INTO rank_last (site, query, engine, at, ok) VALUES (?,?,?,?,?) ON CONFLICT(site, query, engine) DO UPDATE SET at=excluded.at, ok=excluded.ok")
+  .bind(sid, String(q).toLowerCase(), e, at, ok).run().catch(() => {});
 
 async function rankCheck(env) {
   const at = now(), { ctx, pick } = await rankJobs(env, CRON_ENGINES);
@@ -1618,8 +1624,13 @@ async function rankCheck(env) {
     }
     await rankSave(env, at, sid, q, e, found);
   }
-  await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
-  await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+  // cleanup once a day (03:00-03:29 UTC run), not every 30 minutes: each delete reads its whole range
+  const d = new Date();
+  if (d.getUTCHours() === 3 && d.getUTCMinutes() < 30) {
+    await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
+    await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+    await env.DB.prepare("DELETE FROM rank_last WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+  }
   return pick.length;
 }
 
