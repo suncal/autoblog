@@ -11,6 +11,7 @@ import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
 import { compassBody, snapshot, historyData } from "./compass.js";
 import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
+import { daBody } from "./taxtool.js";
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -211,7 +212,7 @@ function cdHeader(s, base, day) {
   // Desktop bar: one row, never wrapping. Market tools sit under one "Markets" menu; "Write for us" lives in the utility strip.
   const desks = (DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]);
   const mk = s.id === "cr" ? desks.find(([n]) => n === "Markets") : null;
-  const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"]] : [];
+  const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"], ["1099-DA checker", `${b}/1099-da`, "Will you get one, and what it means"]] : [];
   const flat = [["Latest", `${b}/`], ...desks.filter((d) => d !== mk), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : [])];
   const drop = tools.length ? `<div class="cdm-dd"><button type="button" aria-haspopup="true" aria-expanded="false">Markets<svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="cdm-pop" role="menu">${tools.map(([n, u, d]) => `<a role="menuitem" href="${u}"><b>${esc(n)}</b><span>${esc(d)}</span></a>`).join("")}</div></div>` : "";
   const bar = `<a href="${flat[0][1]}">${esc(flat[0][0])}</a>${drop}${flat.slice(1).map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("")}${s.id === "cr" ? "" : `<a href="${b}/contribute">Write for us</a>`}`;
@@ -808,7 +809,7 @@ async function renderSitemap(req, env, only) {
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
     if (OPINION_SITES.has(s.id)) urls.push(`<url><loc>${esc(base)}/opinion</loc></url>`);
-    if (s.id === "cr") for (const t of ["prices", "convert", "learn"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
+    if (s.id === "cr") for (const t of ["prices", "convert", "learn", "1099-da"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
@@ -2298,6 +2299,11 @@ async function handle(req, env, ctx) {
       if (!COINS.some((c) => c[0] === sym) || !CHART_RANGES[r]) return new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } });
       return edgeCached(req, `cc/${sym}/${r}`, CHART_RANGES[r][2], () => coinChart(sym, r));
     }
+    if (s.id === "cr" && rest === "1099-da") {
+      const base = siteBase(req, s);
+      const signup = nlForm(s, "", "Get the free Form 1099-DA Checklist", "Every step for checking your form and filling in Form 8949, plus the CryptoBorne Brief. Free, unsubscribe any time.", [], { form: "1099-da" });
+      return html(shell({ s, title: `Will I get a Form 1099-DA? Free crypto tax checker | ${s.name}`, desc: "Answer four questions to see if a crypto broker will send you a Form 1099-DA, what it shows, and which Form 8949 box each sale goes in. Sourced from IRS pages.", canonical: `${base}/1099-da`, noindex: !indexable(s), body: `${header(s, base)}${daBody({ esc, base, signup })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
     if (s.id === "cr" && rest === "bloom") {
       const base = siteBase(req, s);
       return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
@@ -2321,7 +2327,7 @@ async function handle(req, env, ctx) {
     if (rest === "guide") {
       const base = siteBase(req, s), m = MAGNETS[s.id];
       if (m?.url) return Response.redirect(m.url, 302);
-      if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+      if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${s.id === "cr" ? `<p class="gd" style="text-align:center;margin:0 auto 40px">Not sure a 1099-DA applies to you? <a href="${esc(base)}/1099-da">Try the free 1099-DA checker</a>.</p>` : ""}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
     const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`], "editorial-policy": [editorialPage, `Editorial policy | ${s.name}`, `How ${s.name} News sources, writes, checks and corrects its stories, and how it handles AI and conflicts of interest.`], "ads-disclosure": [adsPage, `Advertising disclosure | ${s.name}`, `How ${s.name} News is funded and how ads are labeled and kept apart from the news.`], "risk-disclaimer": [riskPage, `Risk disclaimer | ${s.name}`, `${s.name} News is not financial advice. Read the risks before acting on anything here.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }

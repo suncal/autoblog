@@ -5,7 +5,7 @@ const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 // Where a signup can come from. Anything else is stored as "other", so a tampered form
 // can't write free text into reports.
-export const SOURCES = ["article", "scroll", "footer", "home", "section", "guide"];
+export const SOURCES = ["article", "scroll", "footer", "home", "section", "guide", "1099-da"];
 export const cleanSource = (v) => (SOURCES.includes(String(v)) ? String(v) : "other");
 export const cleanPost = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
 // A topic must be one of the site's real desks.
