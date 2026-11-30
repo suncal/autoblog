@@ -12,6 +12,8 @@ import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData }
 import { compassBody, snapshot, historyData } from "./compass.js";
 import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
 import { daBody } from "./taxtool.js";
+import { tsOn, tsBox, tsScript, verifyTurnstile } from "./turnstile.js";
+let TS_KEY = ""; // Turnstile site key for this request; "" while Turnstile is off
 import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -70,7 +72,7 @@ function shell({ s, title, desc, canonical, body, head = "", noindex }) {
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${head}</head>
-<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
+<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}${TS_KEY && body.includes('class="cf-ts"') ? tsScript(TS_KEY) : ""}</body></html>`;
 }
 
 // Per-site homepage layout. "cd" = dark markets layout with a live price ticker.
@@ -594,11 +596,11 @@ function contributePage(s, base, kind, msg = "", format = "") {
 <label>Your name<input name="name" required maxlength="120" autocomplete="name"></label><label>Email<input type="email" name="email" required maxlength="200" autocomplete="email"></label>
 <label>Company <span class="muted">(optional)</span><input name="company" maxlength="160" autocomplete="organization"></label><label>Website or link to your draft <span class="muted">(optional)</span><input type="url" name="link" maxlength="400" placeholder="https://"></label>
 <label>Message<textarea name="message" required maxlength="5000" rows="7" placeholder="For articles: the angle, your sources and why it matters now. For ads: the product, who it's for and your timing."></textarea></label>
-<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><button class="btn">Send to the editor</button>
+<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">${tsBox(TS_KEY)}<button class="btn">Send to the editor</button>
 <p class="nl-fine">Guest articles go through the same sourcing and fact checks as our own stories. Sponsored placements are always labeled as ads. We use your details only to reply.</p></form></main>${footer(s, base)}`;
 }
 const NL_FINE = "Free. We use your address only for the Brief and never share it.";
-const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address"><button class="btn">${esc(btn)}</button></form>`;
+const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address">${tsBox(TS_KEY)}<button class="btn">${esc(btn)}</button></form>`;
 const deskNames = (s) => (DESKS[s.id] || []).map(([n]) => n);
 const offerLine = (s, m) => m.url ? `Get ${m.pitch}, plus the day's ${s.beat || "news"} in five minutes.` : `The guide covers ${m.pitch}. You also get the day's ${s.beat || "news"} in five minutes, with sources on every story.`;
 const SP_JS = `(function(){var K="sp_off",e=document.getElementById("sp");if(!e)return;function g(){try{return +localStorage.getItem(K)||0}catch(x){return 0}}function o(){try{localStorage.setItem(K,Date.now()+12096e5)}catch(x){}}if(g()>Date.now())return;function c(){var d=document.documentElement,m=d.scrollHeight-innerHeight;if(m>0&&scrollY/m>.55){e.hidden=false;removeEventListener("scroll",c)}}addEventListener("scroll",c,{passive:true});e.querySelector(".sp-x").onclick=function(){o();e.hidden=true};e.querySelector("form").addEventListener("submit",o)})();`;
@@ -1966,6 +1968,7 @@ async function handle(req, env, ctx) {
   const url = new URL(req.url);
   let p = url.pathname;
   const m = req.method;
+  TS_KEY = tsOn(env) ? env.TURNSTILE_SITEKEY : "";
   const html = (h, status = 200, extra = {}) => new Response(h, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
   const go = (loc) => new Response(null, { status: 303, headers: { location: loc } });
 
@@ -2225,10 +2228,11 @@ async function handle(req, env, ctx) {
     const back = '<p><a href="javascript:history.back()">Go back</a></p>';
     if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return page("That email address doesn't look right.", back, 400);
     if (isBot(f.get("hp_field"))) return page("You're in.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
+    if (!(await verifyTurnstile(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip")))) return page("We couldn't check that you're human.", `<p class="dek">Please go back and try again.</p>${back}`, 403);
     const fix = suggestEmail(email);
     if (fix) {
       const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("");
-      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none"><button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
+      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none">${tsBox(TS_KEY)}<button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
     }
     if (isDisposable(email) || !(await hasMail(email.slice(email.lastIndexOf("@") + 1)))) return page("That address can't receive our emails.", `<p class="dek">Please use an inbox you check, like your personal or work email.</p>${back}`, 400);
     const ip = req.headers.get("cf-connecting-ip") ? (await hmac(env, `ip|${req.headers.get("cf-connecting-ip")}`)).slice(0, 24) : null;
@@ -2346,6 +2350,7 @@ async function handle(req, env, ctx) {
       const g = (k, n) => String(f.get(k) || "").trim().slice(0, n);
       const kind = g("kind", 10) === "ad" ? "ad" : "article", email = g("email", 200).toLowerCase(), name = g("name", 120), fmt = AD_FORMATS[g("format", 20)], msg = g("message", 5000) && (kind === "ad" && fmt ? `[${fmt}] ` : "") + g("message", 5000);
       if (g("website", 10)) return html(shell({ s, title: "Thanks", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Thanks, we got it.</h1></main>${footer(s, base)}` }));
+      if (!(await verifyTurnstile(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip")))) return html(shell({ s, title: "Please try again", noindex: true, body: contributePage(s, base, kind, "We couldn't check that you're human. Please try again.") }), 403);
       if (!name || !msg || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check the form", noindex: true, body: contributePage(s, base, kind, "Please add your name, a valid email and a message.") }), 400);
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
       await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, g("company", 160), g("link", 400), msg, now()).run();
