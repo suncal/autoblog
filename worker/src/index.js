@@ -1077,13 +1077,14 @@ async function adminHome(req, env) {
   const stats = await Promise.all(sites.map((s) => siteStats(env, s)));
   const sum = (k) => stats.reduce((a, x) => a + x[k], 0);
   const runs = await qa(env, "SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 10");
+  const stale = await staleSites(env).catch(() => []);
   const ranks = await qa(env, "SELECT site,query,position,title,at FROM gn_ranks WHERE engine='gnews' AND position IS NOT NULL AND at>? ORDER BY position LIMIT 6", new Date(Date.now() - 86400000).toISOString());
   const cards = sites.map((s, i) => { const x = stats[i]; return `<a class="card site-tile" href="/admin/s/${esc(s.id)}" style="--sc:${esc(s.accent)}"><div class="card-h"><span><i class="dot" style="background:${esc(s.accent)}"></i><b>${esc(s.name)}</b></span><span class="tag ${s.base_url ? "ok" : "warn"}">${s.base_url ? "Live" : "Not mounted"}</span></div>
 <div class="card-b"><div class="mini"><span><b>${fmtN(x.live)}</b>active now</span><span><b>${fmtN(x.today)}</b>views today</span><span><b>${fmtN(x.gn)}</b>Google News 7d</span><span><b>${fmtN(x.subs)}</b>subscribers</span></div><p class="small muted">${fmtN(x.pub)} published · ${x.pend ? `<b>${x.pend} awaiting review</b>` : "queue clear"} · ${esc(s.base_url ? new URL(s.base_url).host + new URL(s.base_url).pathname.replace(/\/$/, "") : "workers.dev preview")}</p></div></a>`; }).join("");
   const tl = runs.map((r) => `<li><time>${esc(ago(r.at))}</time><b>${esc(r.site)}</b> ${esc(String(r.summary || "").slice(0, 180))}</li>`).join("");
   const rk = ranks.map((r) => `<li><span class="rank${r.position <= 3 ? " top" : ""}">#${r.position}</span><span><b>${esc(r.title)}</b><span class="small muted">“${esc(r.query)}” · ${esc(r.site)} · ${esc(ago(r.at))}</span></span></li>`).join("");
   return adminShell(env, "/admin", "Overview", `${sites.length} newsrooms · ${fmtN(sum("live"))} readers active now`,
-    `<section class="stats">${stat("Awaiting review", fmtN(sum("pend")), "drafts that passed QC", "/admin/queue")}${stat("Views today", fmtN(sum("today")), `${fmtN(sum("week"))} in the last 7 days`)}${stat("From Google News", fmtN(sum("gn")), "views, last 7 days")}${stat("Subscribers", fmtN(sum("subs")), "active, all sites", "/admin/subscribers")}</section>
+    `${stale.length ? `<p class="note bad"><b>Not drafting:</b> ${stale.map((x) => esc(x.name)).join(", ")} have no new drafts in ${STALE_HOURS}h. See Newsroom activity below for the cause.</p>` : ""}<section class="stats">${stat("Awaiting review", fmtN(sum("pend")), "drafts that passed QC", "/admin/queue")}${stat("Views today", fmtN(sum("today")), `${fmtN(sum("week"))} in the last 7 days`)}${stat("From Google News", fmtN(sum("gn")), "views, last 7 days")}${stat("Subscribers", fmtN(sum("subs")), "active, all sites", "/admin/subscribers")}</section>
 <section class="tiles">${cards}</section>
 <div class="split"><section class="card"><div class="card-h"><h2>Google News positions</h2><span class="small muted">last 24h</span></div><div class="card-b">${rk ? `<ol class="feed">${rk}</ol>` : '<p class="empty"><b>No placements found yet.</b>We check each site\'s Google News queries every 30 minutes. Stories appear once Google indexes the real domain.</p>'}</div></section>
 <section class="card"><div class="card-h"><h2>Newsroom activity</h2><span class="small muted">pipeline runs</span></div><div class="card-b">${tl ? `<ol class="tl">${tl}</ol>` : '<p class="empty"><b>No runs yet.</b></p>'}</div></section></div>`,
@@ -1822,6 +1823,40 @@ async function sendHeld(env, kind) {
 }
 
 // GitHub's own schedule never fires on this repo, so the Worker cron kicks the newsroom cycle at the top of each hour.
+// ---------- stall guard ----------
+// Twice now every newsroom stopped drafting for days with no sign anywhere (Workers AI allowance drained by
+// another Worker on the account). These make a stall loud: a line in the admin activity feed, a red banner on
+// the overview, and a GitHub issue on suncal/autoblog (GitHub emails the owner).
+const STALE_HOURS = 36;
+async function noteAiQuota(env, msg) {
+  try {
+    const last = await env.DB.prepare("SELECT at FROM runs WHERE site='system' AND summary LIKE 'AI quota%' ORDER BY id DESC LIMIT 1").first();
+    if (last && Date.now() - Date.parse(last.at) < 3600e3) return;
+    await env.DB.prepare("INSERT INTO runs (at, site, summary) VALUES (?,?,?)").bind(now(), "system",
+      "AI quota used up: Workers AI daily free allowance is exhausted, so drafts fail until it resets (about 00:00 UTC). " + msg.slice(0, 120)).run();
+  } catch (e) { console.error("noteAiQuota", String(e?.message || e)); }
+}
+async function staleSites(env) {
+  const since = new Date(Date.now() - STALE_HOURS * 3600e3).toISOString();
+  return qa(env, "SELECT s.id, s.name, (SELECT MAX(created_at) FROM posts p WHERE p.site=s.id) last FROM sites s WHERE s.enabled=1 AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.site=s.id AND p.created_at>=?) ORDER BY s.id", since);
+}
+async function stallAlert(env) {
+  // once a day at 21:00 UTC (cron slot 42), after the 18:00 catch-up cycle; the free AI allowance frees up ~12-13 UTC
+  const d = new Date();
+  if (d.getUTCHours() !== 21 || d.getUTCMinutes() >= 30 || !env.GH_DISPATCH_TOKEN) return;
+  const stale = await staleSites(env);
+  if (!stale.length) return;
+  const gh = (path, init = {}) => fetch("https://api.github.com/repos/suncal/autoblog" + path, { ...init,
+    headers: { authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "autoblog-worker", "content-type": "application/json" } });
+  const quota = await env.DB.prepare("SELECT at, summary FROM runs WHERE site='system' AND summary LIKE 'AI quota%' AND at>? ORDER BY id DESC LIMIT 1").bind(new Date(Date.now() - 864e5).toISOString()).first();
+  const body = `No new drafts in ${STALE_HOURS}h for: ${stale.map((x) => `**${x.name}** (last ${x.last || "never"})`).join(", ")}.\n\n` +
+    (quota ? `Likely cause: ${quota.summary} (seen ${quota.at}).\n\nCheck which Worker uses Workers AI: Cloudflare dashboard > AI > Workers AI usage.` : "Check the latest AutoBlog cycle run in Actions for the error.");
+  const open = await gh("/issues?state=open&labels=stall&per_page=5").then((r) => r.ok ? r.json() : []).catch(() => []);
+  const r = open.length ? await gh(`/issues/${open[0].number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
+    : await gh("/issues", { method: "POST", body: JSON.stringify({ title: `AutoBlog stalled: ${stale.length} site(s) not drafting`, body, labels: ["stall"] }) });
+  if (!r.ok) console.error("stallAlert github", r.status, (await r.text()).slice(0, 200));
+}
+
 async function dispatchCycle(env) {
   // CYCLE_MINUTES: 30 = every Worker cron tick, 60 = hourly, 120 = every two hours (Actions minutes are the limit on a private repo)
   const every = Math.max(30, Number(env.CYCLE_MINUTES) || 60), now = new Date();
@@ -2008,7 +2043,15 @@ async function handle(req, env, ctx) {
     if (p === "/api/ai/chat" && m === "POST") {
       const b = await req.json();
       const model = b.model === "check" ? CHECK_MODEL : WRITE_MODEL;
-      const r = await env.AI.run(model, { messages: b.messages, max_tokens: b.max_tokens || 2048, temperature: b.temperature ?? 0.4, ...(b.response_format ? { response_format: b.response_format } : {}) });
+      let r;
+      try {
+        r = await env.AI.run(model, { messages: b.messages, max_tokens: b.max_tokens || 2048, temperature: b.temperature ?? 0.4, ...(b.response_format ? { response_format: b.response_format } : {}) });
+      } catch (e) {
+        const msg = String(e?.message || e);
+        // 4006 = the account's shared 10k-neuron daily Workers AI allowance is gone (any Worker on the account can use it up).
+        if (/4006|daily free allocation|neurons/i.test(msg)) { await noteAiQuota(env, msg); return json({ error: msg, quota: true }, 429); }
+        throw e;
+      }
       return json({ text: typeof r.response === "string" ? r.response : JSON.stringify(r.response), usage: r.usage || null });
     }
     if (p === "/api/ai/image" && m === "POST") {
@@ -2387,13 +2430,14 @@ async function handle(req, env, ctx) {
 export default {
   async fetch(req, env, ctx) {
     try { return await handle(req, env, ctx); }
-    catch (e) { return json({ error: String(e?.message || e) }, 500); }
+    catch (e) { console.error("handler error", new URL(req.url).pathname, String(e?.message || e)); return json({ error: String(e?.message || e) }, 500); }
   },
   async scheduled(ev, env, ctx) {
     ctx.waitUntil(rankCheck(env));
     ctx.waitUntil(dispatchCycle(env).catch(() => {}));
     ctx.waitUntil(autoPublishHeld(env, ctx).catch(() => {}));
     ctx.waitUntil(kwSweep(env).catch(() => {}));
+    ctx.waitUntil(stallAlert(env).catch((e) => console.error("stallAlert", String(e?.message || e))));
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));
