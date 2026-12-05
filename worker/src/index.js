@@ -1021,7 +1021,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const sites = await allSites(env);
   const pend = (await q1(env, "SELECT COUNT(*) n FROM posts WHERE status='pending_review'"))?.n || 0;
   const held = (await q1(env, "SELECT COUNT(*) n FROM campaigns WHERE status='held'"))?.n || 0;
-  const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries"))?.n || 0;
+  const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries WHERE COALESCE(status,'new')='new'"))?.n || 0;
   const sfail = (await q1(env, "SELECT COUNT(*) n FROM social_queue WHERE status IN ('failed','held')").catch(() => null))?.n || 0;
   const live = (await q1(env, "SELECT COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
   const nav = [
@@ -1460,13 +1460,61 @@ async function subscribersCsv(req, env) {
   return new Response(["site,email,created_at,status,source,article,topic,confirmed_at", ...rows.map((r) => [r.site, r.email, r.created_at, r.status, r.source, r.post_title, r.topic, r.confirmed_at].map(cell).join(","))].join("\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="subscribers${site ? "-" + site : ""}.csv"` } });
 }
 
-async function adminInquiries(env) {
+// Inquiries carry a status: new (inbox), handled, spam. The column is added lazily so old databases keep working.
+async function inqReady(env) {
+  try { await env.DB.prepare("ALTER TABLE inquiries ADD COLUMN status TEXT DEFAULT 'new'").run(); } catch { /* already there */ }
+}
+// Junk signals for a contribute/advertise form post: every field the same, a URL as the name, or a "link" that isn't one.
+function inqLooksSpam({ name = "", company = "", link = "", message = "" }) {
+  const n = String(name).trim().toLowerCase(), msg = String(message).trim().toLowerCase();
+  if (n && msg && n === msg) return true;
+  if (/https?:\/\/|www\./i.test(name)) return true;
+  if (link && !/^https?:\/\//i.test(String(link).trim())) return true;
+  if (company && String(company).trim().toLowerCase() === msg) return true;
+  return false;
+}
+const INQ_TABS = [["new", "Inbox"], ["handled", "Handled"], ["spam", "Spam"]];
+async function adminInquiries(env, status = "new") {
+  if (!INQ_TABS.some(([t]) => t === status)) status = "new";
+  await inqReady(env);
   const sites = Object.fromEntries((await allSites(env)).map((s) => [s.id, s]));
-  const rows = await qa(env, "SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 200");
+  const counts = Object.fromEntries((await qa(env, "SELECT COALESCE(status,'new') st, COUNT(*) n FROM inquiries GROUP BY st")).map((r) => [r.st, r.n]));
+  const rows = await qa(env, "SELECT * FROM inquiries WHERE COALESCE(status,'new')=? ORDER BY created_at DESC LIMIT 200", status);
+  const chips = INQ_TABS.map(([t, l]) => `<a class="chip" href="/admin/inquiries?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
   const list = rows.map((r) => `<li class="row"><i class="bar" style="background:${esc(sites[r.site]?.accent || "#888")}"></i><div><div class="meta"><b>${esc(sites[r.site]?.name || r.site)}</b> · <span class="tag ${r.kind === "ad" ? "warn" : "ok"}">${r.kind === "ad" ? "Advertising" : "Article submission"}</span> · ${esc(fmtET(r.created_at))}</div>
-<p class="t">${esc(r.name)}${r.company ? ` · ${esc(r.company)}` : ""}</p><p class="d">${esc(r.message)}</p>${r.link ? `<p class="small mono">${esc(r.link)}</p>` : ""}</div><div class="acts"><span class="mono small">${esc(r.email)}</span></div></li>`).join("");
-  return adminShell(env, "/admin/inquiries", "Inquiries", "Article submissions and advertising requests from every site's Write or advertise page.",
-    `<section class="card">${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>No inquiries yet.</b></p>'}</section>`);
+<a class="t" href="/admin/inquiries/${r.id}">${esc(r.name || "(no name)")}${r.company ? ` · ${esc(r.company)}` : ""}</a><p class="d">${esc(r.message)}</p></div><div class="acts"><a class="b sec sm" href="/admin/inquiries/${r.id}">Open</a></div></li>`).join("");
+  const empty = status === "new" ? "<b>Inbox is clear.</b> New article submissions and ad requests land here." : "<b>Nothing here.</b>";
+  return adminShell(env, "/admin/inquiries", "Inquiries", "Article submissions and advertising requests from every site's Write or advertise page. Obvious bot posts go straight to Spam.",
+    `<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : `<p class="empty">${empty}</p>`}</section>`);
+}
+async function adminInquiry(env, id) {
+  await inqReady(env);
+  const r = await q1(env, "SELECT * FROM inquiries WHERE id=?", id);
+  if (!r) return null;
+  const site = (await allSites(env)).find((s) => s.id === r.site);
+  const st = r.status || "new";
+  const kind = r.kind === "ad" ? "Advertising request" : "Article submission";
+  const linkOk = /^https?:\/\//i.test(r.link || "");
+  const field = (k, v) => `<tr><th style="text-align:left;padding:8px 16px 8px 0;color:var(--mut);font-weight:500;vertical-align:top;white-space:nowrap">${k}</th><td style="padding:8px 0;word-break:break-word">${v}</td></tr>`;
+  const subj = encodeURIComponent(`Re: your ${r.kind === "ad" ? "advertising enquiry" : "article submission"} to ${site?.name || r.site}`);
+  const act = (to, label, cls) => `<form class="il" method="post" action="/admin/inquiries/${r.id}/${to}"><button class="${cls}">${label}</button></form>`;
+  const acts = [
+    st !== "handled" ? act("handled", "Mark handled", "b pri sm") : "",
+    st !== "spam" ? act("spam", "Spam", "b dng sm") : "",
+    st !== "new" ? act("new", "Move to inbox", "b sec sm") : "",
+    `<a class="b sec sm" href="/admin/inquiries?status=${st}">Back</a>`,
+  ].join(" ");
+  const flag = st === "spam" ? '<p class="small" style="color:var(--bad);margin:0 0 12px">Marked as spam. Do not reply or open the link.</p>' : "";
+  return adminShell(env, "/admin/inquiries", `${kind} #${r.id}`, `${esc(site?.name || r.site)} · ${esc(fmtET(r.created_at))} · ${st === "new" ? "Inbox" : st === "handled" ? "Handled" : "Spam"}`,
+    `<section class="card">${flag}<table style="border-collapse:collapse;width:100%">
+${field("From", esc(r.name || "—"))}
+${field("Email", r.email ? (st === "spam" ? `<span class="mono">${esc(r.email)}</span>` : `<a class="mono" href="mailto:${esc(r.email)}?subject=${subj}">${esc(r.email)}</a>`) : "—")}
+${field("Company", esc(r.company || "—"))}
+${field(r.kind === "ad" ? "Website" : "Draft link", r.link ? (linkOk && st !== "spam" ? `<a href="${esc(r.link)}" target="_blank" rel="noopener nofollow noreferrer">${esc(r.link)}</a>` : `<span class="mono">${esc(r.link)}</span>`) : "—")}
+${field("Site", esc(site?.name || r.site))}
+</table>
+<h3 style="margin:18px 0 8px;font-size:14px">Message</h3><div style="white-space:pre-wrap;line-height:1.55;background:var(--soft);border-radius:8px;padding:14px">${esc(r.message || "")}</div>
+<div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">${acts}</div></section>`);
 }
 
 // ---------- traffic + Google News ----------
@@ -2182,7 +2230,14 @@ async function handle(req, env, ctx) {
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
     if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
-    if (p === "/admin/inquiries") return html(await adminInquiries(env));
+    if (p === "/admin/inquiries") return html(await adminInquiries(env, url.searchParams.get("status") || "new"));
+    const iq = p.match(/^\/admin\/inquiries\/(\d+)(?:\/(handled|spam|new))?$/);
+    if (iq && !iq[2] && m === "GET") { const h = await adminInquiry(env, +iq[1]); return h ? html(h) : html("Not found", 404); }
+    if (iq && iq[2] && m === "POST") {
+      await inqReady(env);
+      await env.DB.prepare("UPDATE inquiries SET status=? WHERE id=?").bind(iq[2], +iq[1]).run();
+      return go(iq[2] === "new" ? `/admin/inquiries/${iq[1]}` : `/admin/inquiries?status=new`);
+    }
     if (p === "/admin/opinion" && m === "GET") return html(await adminOpinion(env));
     if (p === "/admin/opinion" && m === "POST") {
       const r = await saveOpinion(env, await req.formData());
@@ -2407,7 +2462,10 @@ async function handle(req, env, ctx) {
       if (!(await verifyTurnstile(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip")))) return html(shell({ s, title: "Please try again", noindex: true, body: contributePage(s, base, kind, "We couldn't check that you're human. Please try again.") }), 403);
       if (!name || !msg || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check the form", noindex: true, body: contributePage(s, base, kind, "Please add your name, a valid email and a message.") }), 400);
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
-      await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, g("company", 160), g("link", 400), msg, now()).run();
+      await inqReady(env);
+      const company = g("company", 160), link = g("link", 400);
+      const status = inqLooksSpam({ name, company, link, message: msg }) ? "spam" : "new";
+      await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at,status) VALUES (?,?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, company, link, msg, now(), status).run();
       return html(shell({ s, title: "Thanks, the editor has it", noindex: true, body: `${header(s, base)}<main class="idx"><span class="eyebrow">Received</span><h1>Thanks, ${esc(name.split(" ")[0])}. The editor has it.</h1><p class="dek">We read every ${kind === "ad" ? "advertising request" : "pitch"} and reply to ${esc(email)} if it's a fit.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
     }
     if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
