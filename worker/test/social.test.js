@@ -177,6 +177,20 @@ test("bluesky logs in, uploads the hero, posts with a link facet", async () => {
   assert.deepEqual(rec.embed.external.thumb, { ref: "b" });
 });
 
+test("bluesky crypto posts carry topic hashtags as tag facets, still within 300", async () => {
+  const tags = S.hashtags("cr", "bluesky", "Bitcoin ETF flows climb as funds pile in");
+  assert.deepEqual(tags, ["crypto", "Bitcoin", "ETF"]);
+  assert.deepEqual(S.hashtags("cr", "x", "Bitcoin"), []); assert.deepEqual(S.hashtags("ld", "bluesky", "Bitcoin"), []);
+  const url = S.utmUrl("https://cryptoborne.com/a-story", "bluesky");
+  const text = S.buildText("bluesky", { title: "Ünïcode Bitcoin headline ".repeat(20), dek: "dek" }, url, false, tags);
+  assert.ok([...text].length <= 300); assert.match(text, /\n#crypto #Bitcoin #ETF\n/); assert.ok(text.endsWith(url));
+  responder = (u) => (u.includes("createSession") ? reply({ accessJwt: "jwt", did: "did:plc:x" }) : reply({ uri: "at://did/post/2" }));
+  await S.ADAPTERS.bluesky(CREDS.bluesky, { ...P, text, url, image: "" });
+  const rec = JSON.parse(calls.at(-1).init.body).record, bytes = new TextEncoder().encode(text);
+  const got = rec.facets.map((f) => [f.features[0].$type.split("#")[1], new TextDecoder().decode(bytes.slice(f.index.byteStart, f.index.byteEnd))]);
+  assert.deepEqual(got, [["link", url], ["tag", "#crypto"], ["tag", "#Bitcoin"], ["tag", "#ETF"]]);
+});
+
 test("telegram sends a photo with caption, or text without image", async () => {
   responder = () => reply({ ok: true, result: { message_id: 7 } });
   assert.deepEqual(await S.ADAPTERS.telegram(CREDS.telegram, P), { id: "7" });

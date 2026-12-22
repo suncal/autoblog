@@ -47,3 +47,8 @@ ALTER TABLE subscribers ADD COLUMN ip_hash TEXT;
 
 -- Market Bloom: full CoinGecko list, crawled page by page by the cron (page 0 = crawl cursor)
 CREATE TABLE IF NOT EXISTS mkt_pages (page INTEGER PRIMARY KEY, at TEXT, n INTEGER, data TEXT);
+
+-- Read-limit fix: one row per rank job instead of GROUP BY over all gn_ranks; indexes for the daily cleanups
+CREATE TABLE IF NOT EXISTS rank_last (site TEXT, query TEXT, engine TEXT, at TEXT, ok INTEGER, PRIMARY KEY (site, query, engine));
+CREATE INDEX IF NOT EXISTS gn_ranks_at ON gn_ranks(at);
+CREATE INDEX IF NOT EXISTS views_day ON views(day);

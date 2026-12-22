@@ -11,7 +11,17 @@ import { coinStats, coinChart, coinFaq, coinPanel, faqLd, RANGES as CHART_RANGES
 import { crawlMarket, maybeCrawl, bloomData, bloomBody, bloomPromo, tickerData } from "./bloom.js";
 import { compassBody, snapshot, historyData } from "./compass.js";
 import { OPINION_SITES, opinionOf, opinionNote, opSlug, parseOpinion } from "./opinion.js";
-import { cleanSource, cleanPost, cleanTopic, isBot, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable, confirmEmail } from "./signup.js";
+import { daBody } from "./taxtool.js";
+import { tsOn, tsBox, tsScript, verifyTurnstile } from "./turnstile.js";
+let TS_KEY = ""; // Turnstile site key for this request; "" while Turnstile is off
+let FT = ""; // signed fill-time token put in every signup form; bots that post instantly or without it are dropped
+const FT_MIN = 3000, FT_MAX = 86400000;
+async function ftOk(env, v) {
+  const [t, sig] = String(v || "").split(".");
+  const age = Date.now() - Number(t);
+  return !!sig && age >= FT_MIN && age <= FT_MAX && sig === (await hmac(env, "ft|" + t)).slice(0, 16);
+}
+import { cleanSource, cleanPost, cleanTopic, isBot, confirmEmail, CROSS, MAGNETS, magnetFor, guideBody, suggestEmail, isDisposable } from "./signup.js";
 
 const WRITE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CHECK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -71,20 +81,21 @@ const analyticsTags = (s) => {
     + (a.cf ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${a.cf}"}'></script>` : "");
 };
 
-let TS_KEY = ""; // Turnstile site key, set from env at the start of each request
-const tsWidget = () => TS_KEY ? `<div class="cf-turnstile" data-sitekey="${esc(TS_KEY)}" data-appearance="interaction-only"></div>` : "";
-const tsScript = () => TS_KEY ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : "";
 function shell({ s, title, desc, canonical, body, head = "", noindex }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${BING_VERIFY[s?.id] ? `<meta name="msvalidate.01" content="${BING_VERIFY[s.id]}">` : ""}${desc ? `<meta name="description" content="${esc(desc)}">` : ""}
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}${noindex ? '<meta name="robots" content="noindex,nofollow">' : '<meta name="robots" content="index,follow,max-image-preview:large">'}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
-<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${analyticsTags(s)}${tsScript()}${head}</head>
-<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}</body></html>`;
+<style>${CSS}</style>${s ? `<link rel="icon" href="${esc(pubBase(s))}/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="${esc(s.accent || "#111")}">` : ""}${analyticsTags(s)}${head}</head>
+<body class="site${LAYOUT[s?.id] ? " " + LAYOUT[s.id] : ""}${s?.id ? ` sid-${esc(s.id)}` : ""}" style="--ac:${esc(s?.accent || "#1d5bd6")};--ac-d:${esc(s?.accent_d || "#7aa7ff")}"><a class="skip" href="#main">Skip to content</a>${body}${TS_KEY && body.includes('class="cf-ts"') ? tsScript(TS_KEY) : ""}</body></html>`;
 }
 
 // Per-site homepage layout. "cd" = dark markets layout with a live price ticker.
 const LAYOUT = { cr: "cd", ld: "cd", ps: "cd" };
+// Official social profiles per site, linked from the masthead, footer, article end, newsletter box and emails.
+const FOLLOW = { cr: [["X", "https://x.com/Crypto_Borne", "@Crypto_Borne"], ["Bluesky", "https://bsky.app/profile/cryptoborne.bsky.social", "@cryptoborne.bsky.social"]] };
+const follows = (s) => FOLLOW[s.id] || [];
+const followA = (s, label = (n) => n, sep = "") => follows(s).map(([n, u]) => `<a href="${u}" target="_blank" rel="me noopener" aria-label="${esc(s.name)} on ${n}">${label(n)}</a>`).join(sep);
 // Brand marks. cr: a violet tile holding an open "C" ring around a block (the coin and the chain), legible at 16px.
 const MARK = {
   ld: { word: "<b>Leaps<span>Desk</span></b>", svg: (id) => `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0a526"/><stop offset="1" stop-color="#7a5306"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#${id})"/><path d="M7 22.5 13 16.5 17 19.5 25 10.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.6 10.2H25.4V16" fill="none" stroke="#fff3d6" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` },
@@ -218,11 +229,11 @@ function cdHeader(s, base, day) {
   // Desktop bar: one row, never wrapping. Market tools sit under one "Markets" menu; "Write for us" lives in the utility strip.
   const desks = (DESKS[s.id] || []).map(([n]) => [n, `${b}/${deskSlug(n)}`]);
   const mk = s.id === "cr" ? desks.find(([n]) => n === "Markets") : null;
-  const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"]] : [];
+  const tools = mk ? [["Markets news", mk[1], "The latest market stories"], ["Prices", `${b}/prices`, "Top 100 coins, live"], ["Market Bloom", `${b}/bloom`, "Every coin, sized by market value"], ["Compass", `${b}/compass`, "Where the money is moving now"], ["1099-DA checker", `${b}/1099-da`, "Will you get one, and what it means"]] : [];
   const flat = [["Latest", `${b}/`], ...desks.filter((d) => d !== mk), ...(s.id === "cr" ? [["Opinion", `${b}/opinion`], ["Learn", `${b}/learn`]] : [])];
   const drop = tools.length ? `<div class="cdm-dd"><button type="button" aria-haspopup="true" aria-expanded="false">Markets<svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="cdm-pop" role="menu">${tools.map(([n, u, d]) => `<a role="menuitem" href="${u}"><b>${esc(n)}</b><span>${esc(d)}</span></a>`).join("")}</div></div>` : "";
   const bar = `<a href="${flat[0][1]}">${esc(flat[0][0])}</a>${drop}${flat.slice(1).map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("")}${s.id === "cr" ? "" : `<a href="${b}/contribute">Write for us</a>`}`;
-  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a><a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${bar}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
+  return `<div class="cdu"><div class="cdu-in"><time>${day}</time><span><a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise</a><a href="${b}/feed.xml">RSS</a>${followA(s)}<a class="cdu-s" href="#brief">The Daily Brief</a></span></div></div><header class="sh cdm"><div class="sh-in"><details class="cdm-menu"><summary aria-label="Menu"><i></i><i></i><i></i></summary><nav aria-label="Menu">${nav}<a href="${b}/advertise">Advertise</a><a href="#brief">Subscribe to the Brief</a></nav></details><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><nav class="cdm-nav" aria-label="Sections">${bar}</nav><div class="cdm-act"><a class="cdm-q" href="${b}/search" aria-label="Search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a><a class="btn sm cdm-gh" href="${b}/advertise">Advertise</a><a class="btn sm" href="#brief">Subscribe</a></div></div></header>${ticker(s, base)}`;
 }
 // Topic desks per site. A story goes to the first desk whose pattern matches its title or tags; the last desk is the fallback.
 const DESKS = {
@@ -600,11 +611,11 @@ function contributePage(s, base, kind, msg = "", format = "") {
 <label>Your name<input name="name" required maxlength="120" autocomplete="name"></label><label>Email<input type="email" name="email" required maxlength="200" autocomplete="email"></label>
 <label>Company <span class="muted">(optional)</span><input name="company" maxlength="160" autocomplete="organization"></label><label>Website or link to your draft <span class="muted">(optional)</span><input type="url" name="link" maxlength="400" placeholder="https://"></label>
 <label>Message<textarea name="message" required maxlength="5000" rows="7" placeholder="For articles: the angle, your sources and why it matters now. For ads: the product, who it's for and your timing."></textarea></label>
-<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><button class="btn">Send to the editor</button>
+<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">${tsBox(TS_KEY)}<button class="btn">Send to the editor</button>
 <p class="nl-fine">Guest articles go through the same sourcing and fact checks as our own stories. Sponsored placements are always labeled as ads. We use your details only to reply.</p></form></main>${footer(s, base)}`;
 }
 const NL_FINE = "Free. We use your address only for the Brief and never share it.";
-const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe" onsubmit="this.el.value=Math.round(performance.now())"><input type="hidden" name="el" value=""><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address">${tsWidget()}<button class="btn">${esc(btn)}</button></form>`;
+const subForm = (s, btn = "Subscribe", o = {}) => `<form method="post" action="${s.base_url ? esc(s.base_url.replace(/\/$/, "")) : ""}/subscribe"><input type="hidden" name="ft" value="${FT}"><input type="hidden" name="site" value="${esc(s.id)}"><input type="hidden" name="form" value="${esc(o.form || "footer")}">${o.post ? `<input type="hidden" name="post" value="${esc(o.post)}">` : ""}${o.topic ? `<input type="hidden" name="topic" value="${esc(o.topic)}">` : ""}<input class="hp" type="text" name="hp_field" tabindex="-1" autocomplete="off" aria-hidden="true"><input type="email" name="email" required placeholder="you@company.com" aria-label="Email address">${tsBox(TS_KEY)}<button class="btn">${esc(btn)}</button></form>`;
 const deskNames = (s) => (DESKS[s.id] || []).map(([n]) => n);
 const offerLine = (s, m) => m.url ? `Get ${m.pitch}, plus the day's ${s.beat || "news"} in five minutes.` : `The guide covers ${m.pitch}. You also get the day's ${s.beat || "news"} in five minutes, with sources on every story.`;
 const SP_JS = `(function(){var K="sp_off",e=document.getElementById("sp");if(!e)return;function g(){try{return +localStorage.getItem(K)||0}catch(x){return 0}}function o(){try{localStorage.setItem(K,Date.now()+12096e5)}catch(x){}}if(g()>Date.now())return;function c(){var d=document.documentElement,m=d.scrollHeight-innerHeight;if(m>0&&scrollY/m>.55){e.hidden=false;removeEventListener("scroll",c)}}addEventListener("scroll",c,{passive:true});e.querySelector(".sp-x").onclick=function(){o();e.hidden=true};e.querySelector("form").addEventListener("submit",o)})();`;
@@ -621,10 +632,10 @@ function footer(s, base) {
 function cdFooter(s, base, mail) {
   const b = esc(base), beat = esc(s.beat || "news");
   const desks = (DESKS[s.id] || []).map(([n]) => `<a href="${b}/${deskSlug(n)}">${esc(n)}</a>`).join("");
-  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a><a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/editorial-policy">Editorial policy</a><a href="${b}/ads-disclosure">Advertising disclosure</a><a href="${b}/risk-disclaimer">Risk disclaimer</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
+  return `<footer class="sf cdf"><div class="sf-nl" id="brief"><div class="sf-nl-in"><div><span class="eyebrow">The Daily Brief</span><b>The day's ${beat}, in one short email.</b><p>${NL_FINE}</p></div>${subForm(s, "Sign me up")}</div></div><div class="cdf-in"><div class="cdf-brand"><a class="logo cdm-logo" href="${b}/">${logoInner(s)}</a><p>The day's ${beat}, sourced from at least three independent publishers and checked by an editor before it runs.</p><a class="cdf-top" href="#">Back to top ↑</a></div><nav class="sf-col" aria-label="Coverage"><b>Coverage</b><a href="${b}/">Latest news</a>${desks}</nav><nav class="sf-col" aria-label="Company"><b>Company</b><a href="${b}/about">About ${esc(s.name)}</a>${s.editor ? `<a href="${b}/editor">About the editor</a>` : ""}<a href="${b}/contribute">Submit an article</a><a href="${b}/advertise">Advertise with us</a></nav><nav class="sf-col" aria-label="Resources"><b>Resources</b><a href="#brief">The Daily Brief</a><a href="${b}/feed.xml">RSS feed</a>${followA(s, (n) => `Follow on ${n}`)}<a href="mailto:${esc(mail)}">Report a correction</a><a href="${b}/editorial-policy">Editorial policy</a><a href="${b}/ads-disclosure">Advertising disclosure</a><a href="${b}/risk-disclaimer">Risk disclaimer</a><a href="${b}/privacy">Privacy policy</a><a href="${b}/terms">Terms of use</a></nav><div class="sf-col"><b>Standards</b><p>Every figure is cited. Drafted with AI assistance, edited by a human editor. We report the news: no price predictions, no buy or sell calls.</p></div></div><div class="cdf-bar"><span>© ${new Date().getFullYear()} ${esc(s.name)}. All rights reserved.</span><span>Not financial advice. Crypto assets are volatile; do your own research.</span><span>Corrections: <a href="mailto:${esc(mail)}">${esc(mail)}</a></span></div></footer>`;
 }
 // Newsletter card; the preview shows real recent headlines, nothing invented.
-const nlForm = (s, id, h, p, heads = [], o = {}) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s, "Subscribe", o)}<p class="nl-fine">${NL_FINE}</p></div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
+const nlForm = (s, id, h, p, heads = [], o = {}) => `<aside class="nl${heads.length ? " has-mock" : ""}"${id ? ` id="${id}"` : ""}><div class="nl-h"><span class="eyebrow">The Daily Brief · ${esc(s.name)}</span><b>${esc(h)}</b><p>${esc(p)}</p>${subForm(s, "Subscribe", o)}<p class="nl-fine">${NL_FINE}</p>${follows(s).length ? `<p class="nl-fine nl-fol">Not into email? Follow us on ${followA(s, (n) => n, " or ")}.</p>` : ""}</div>${heads.length ? `<div class="nl-mock" aria-hidden="true"><div class="nl-bar"><i></i><i></i><i></i><span>The Daily Brief</span></div><small>Recent stories</small><ol>${heads.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</aside>`;
 
 // Blue Nile affiliate deep link — same params and shape slugs as caratbase/assets/partners.js
 const BN_AFF = "a_aid=o3pbbkxavl0np&utm_source=pap&utm_medium=affiliates";
@@ -703,7 +714,7 @@ function renderArticle(req, s, post, related, opts = {}) {
     "@context": "https://schema.org", "@type": op ? "OpinionNewsArticle" : "NewsArticle", headline: post.title, description: d.meta_description || post.dek,
     image: img ? [img] : undefined, datePublished: pub, dateModified: upd, mainEntityOfPage: url,
     author: op ? { "@type": "Person", name: op.author, ...(op.url ? { url: op.url } : {}) } : s.editor ? { "@type": "Person", name: s.editor, url: `${base}/editor` } : { "@type": "Organization", name: `${s.name} Newsroom`, url: `https://${s.domain}/` },
-    publisher: { "@type": "Organization", name: s.name, url: `https://${s.domain}/` },
+    publisher: { "@type": "Organization", name: s.name, url: `https://${s.domain}/`, ...(follows(s).length ? { sameAs: follows(s).map((f) => f[1]) } : {}) },
     citation: sources.map((x) => x.url), keywords: (d.tags || []).join(", "),
   }, {
     "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
@@ -730,6 +741,7 @@ ${op ? `<details class="method"><summary>About this piece</summary><p>Opinion co
 <div class="log"><b>Update log</b><ul>${log}</ul></div>
 ${src ? `<div class="srcs"><b>Sources</b><ol>${src}</ol></div>` : ""}
 <div class="author">${op ? `<b>About the author</b><p>${esc(op.author)}${op.bio ? `: ${esc(op.bio)}` : ""}${op.url ? ` <a href="${esc(op.url)}" rel="nofollow noopener" target="_blank">Profile</a>` : ""}</p><p>Want to argue the other side? <a href="${esc(base)}/contribute">Pitch a response</a>.</p>` : s.editor ? `<b>About the editor</b><p>${esc(s.name)} is edited by ${esc(s.editor)}, the pen name of the independent editor who runs it. Each story cites at least three independent publishers. <a href="${esc(base)}/editor">More about the editor</a>. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>` : `<b>About the ${esc(s.name)} Newsroom</b><p>Our desk tracks ${esc(s.beat)} every day. Each story cites at least three independent publishers and is checked by a human editor before it goes live. Spotted an error? Email ${esc(s.corrections || `corrections@${s.domain}`)}.</p>`}</div>
+${follows(s).length ? `<div class="fol"><b>Follow ${esc(s.name)}</b><p>Every new story, with its sources, as it publishes.</p><div class="share">${followA(s, (n) => `Follow on ${n}`)}</div></div>` : ""}
 ${nlForm(s, "", "Get the next one in your inbox", `The day's ${s.beat || "news"} in five minutes, with sources on every story.`, related.map((r) => r.title), { form: "article", post: post.id, topic: desk })}
 ${rel ? `<h3>Related</h3><div class="rels">${rel}</div>` : ""}
 </article><aside class="rail"><nav><b>In this article</b><ol>${toc}</ol>${related.length ? `<b class="rl-k">More stories</b><ol class="rl">${related.slice(0, 5).map((r) => `<li><a href="${esc(base)}/${esc(r.slug)}">${esc(r.title)}</a></li>`).join("")}</ol>` : ""}${sideAd(s, "mini")}</nav></aside></main>
@@ -814,7 +826,7 @@ async function renderSitemap(req, env, only) {
     if (s.editor) urls.push(`<url><loc>${esc(base)}/editor</loc></url>`);
     for (const [n] of DESKS[s.id] || []) urls.push(`<url><loc>${esc(base)}/${deskSlug(n)}</loc></url>`);
     if (OPINION_SITES.has(s.id)) urls.push(`<url><loc>${esc(base)}/opinion</loc></url>`);
-    if (s.id === "cr") for (const t of ["prices", "convert", "learn"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
+    if (s.id === "cr") for (const t of ["prices", "convert", "learn", "1099-da"]) urls.push(`<url><loc>${esc(base)}/${t}</loc></url>`);
     if (s.id === "cr") { const cr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of COINS) if (cr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     if (s.id === "ld") { const lr = (await env.DB.prepare("SELECT title,dek FROM posts WHERE site=? AND status='published' ORDER BY published_at DESC LIMIT 300").bind(s.id).all()).results; for (const c of STK_CO) if (lr.filter((r) => c[3].test(coinText(r))).length >= 3) urls.push(`<url><loc>${esc(base)}/${c[2]}</loc></url>`); }
     for (const [k, e] of hubs(await topicMap(env, s))) urls.push(`<url><loc>${esc(base)}/topic/${esc(k)}</loc><lastmod>${esc(w3cDate(e.rows[0].updated_at || e.rows[0].published_at))}</lastmod></url>`);
@@ -1026,7 +1038,7 @@ async function adminShell(env, active, title, sub, inner, head = "", actions = "
   const sites = await allSites(env);
   const pend = (await q1(env, "SELECT COUNT(*) n FROM posts WHERE status='pending_review'"))?.n || 0;
   const held = (await q1(env, "SELECT COUNT(*) n FROM campaigns WHERE status='held'"))?.n || 0;
-  const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries"))?.n || 0;
+  const inq = (await q1(env, "SELECT COUNT(*) n FROM inquiries WHERE COALESCE(status,'new')='new'"))?.n || 0;
   const sfail = (await q1(env, "SELECT COUNT(*) n FROM social_queue WHERE status IN ('failed','held')").catch(() => null))?.n || 0;
   const live = (await q1(env, "SELECT COUNT(DISTINCT CASE WHEN sid<>'' THEN sid ELSE id END) n FROM views WHERE at>?", new Date(Date.now() - 300000).toISOString()))?.n || 0;
   const nav = [
@@ -1082,13 +1094,14 @@ async function adminHome(req, env) {
   const stats = await Promise.all(sites.map((s) => siteStats(env, s)));
   const sum = (k) => stats.reduce((a, x) => a + x[k], 0);
   const runs = await qa(env, "SELECT at,site,summary FROM runs ORDER BY id DESC LIMIT 10");
+  const stale = await staleSites(env).catch(() => []);
   const ranks = await qa(env, "SELECT site,query,position,title,at FROM gn_ranks WHERE engine='gnews' AND position IS NOT NULL AND at>? ORDER BY position LIMIT 6", new Date(Date.now() - 86400000).toISOString());
   const cards = sites.map((s, i) => { const x = stats[i]; return `<a class="card site-tile" href="/admin/s/${esc(s.id)}" style="--sc:${esc(s.accent)}"><div class="card-h"><span><i class="dot" style="background:${esc(s.accent)}"></i><b>${esc(s.name)}</b></span><span class="tag ${s.base_url ? "ok" : "warn"}">${s.base_url ? "Live" : "Not mounted"}</span></div>
 <div class="card-b"><div class="mini"><span><b>${fmtN(x.live)}</b>active now</span><span><b>${fmtN(x.today)}</b>views today</span><span><b>${fmtN(x.gn)}</b>Google News 7d</span><span><b>${fmtN(x.subs)}</b>subscribers</span></div><p class="small muted">${fmtN(x.pub)} published · ${x.pend ? `<b>${x.pend} awaiting review</b>` : "queue clear"} · ${esc(s.base_url ? new URL(s.base_url).host + new URL(s.base_url).pathname.replace(/\/$/, "") : "workers.dev preview")}</p></div></a>`; }).join("");
   const tl = runs.map((r) => `<li><time>${esc(ago(r.at))}</time><b>${esc(r.site)}</b> ${esc(String(r.summary || "").slice(0, 180))}</li>`).join("");
   const rk = ranks.map((r) => `<li><span class="rank${r.position <= 3 ? " top" : ""}">#${r.position}</span><span><b>${esc(r.title)}</b><span class="small muted">“${esc(r.query)}” · ${esc(r.site)} · ${esc(ago(r.at))}</span></span></li>`).join("");
   return adminShell(env, "/admin", "Overview", `${sites.length} newsrooms · ${fmtN(sum("live"))} readers active now`,
-    `<section class="stats">${stat("Awaiting review", fmtN(sum("pend")), "drafts that passed QC", "/admin/queue")}${stat("Views today", fmtN(sum("today")), `${fmtN(sum("week"))} in the last 7 days`)}${stat("From Google News", fmtN(sum("gn")), "views, last 7 days")}${stat("Subscribers", fmtN(sum("subs")), "active, all sites", "/admin/subscribers")}</section>
+    `${stale.length ? `<p class="note bad"><b>Not drafting:</b> ${stale.map((x) => esc(x.name)).join(", ")} have no new drafts in ${STALE_HOURS}h. See Newsroom activity below for the cause.</p>` : ""}<section class="stats">${stat("Awaiting review", fmtN(sum("pend")), "drafts that passed QC", "/admin/queue")}${stat("Views today", fmtN(sum("today")), `${fmtN(sum("week"))} in the last 7 days`)}${stat("From Google News", fmtN(sum("gn")), "views, last 7 days")}${stat("Subscribers", fmtN(sum("subs")), "active, all sites", "/admin/subscribers")}</section>
 <section class="tiles">${cards}</section>
 <div class="split"><section class="card"><div class="card-h"><h2>Google News positions</h2><span class="small muted">last 24h</span></div><div class="card-b">${rk ? `<ol class="feed">${rk}</ol>` : '<p class="empty"><b>No placements found yet.</b>We check each site\'s Google News queries every 30 minutes. Stories appear once Google indexes the real domain.</p>'}</div></section>
 <section class="card"><div class="card-h"><h2>Newsroom activity</h2><span class="small muted">pipeline runs</span></div><div class="card-b">${tl ? `<ol class="tl">${tl}</ol>` : '<p class="empty"><b>No runs yet.</b></p>'}</div></section></div>`,
@@ -1464,13 +1477,61 @@ async function subscribersCsv(req, env) {
   return new Response(["site,email,created_at,status,source,article,topic,confirmed_at", ...rows.map((r) => [r.site, r.email, r.created_at, r.status, r.source, r.post_title, r.topic, r.confirmed_at].map(cell).join(","))].join("\n"), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="subscribers${site ? "-" + site : ""}.csv"` } });
 }
 
-async function adminInquiries(env) {
+// Inquiries carry a status: new (inbox), handled, spam. The column is added lazily so old databases keep working.
+async function inqReady(env) {
+  try { await env.DB.prepare("ALTER TABLE inquiries ADD COLUMN status TEXT DEFAULT 'new'").run(); } catch { /* already there */ }
+}
+// Junk signals for a contribute/advertise form post: every field the same, a URL as the name, or a "link" that isn't one.
+function inqLooksSpam({ name = "", company = "", link = "", message = "" }) {
+  const n = String(name).trim().toLowerCase(), msg = String(message).trim().toLowerCase();
+  if (n && msg && n === msg) return true;
+  if (/https?:\/\/|www\./i.test(name)) return true;
+  if (link && !/^https?:\/\//i.test(String(link).trim())) return true;
+  if (company && String(company).trim().toLowerCase() === msg) return true;
+  return false;
+}
+const INQ_TABS = [["new", "Inbox"], ["handled", "Handled"], ["spam", "Spam"]];
+async function adminInquiries(env, status = "new") {
+  if (!INQ_TABS.some(([t]) => t === status)) status = "new";
+  await inqReady(env);
   const sites = Object.fromEntries((await allSites(env)).map((s) => [s.id, s]));
-  const rows = await qa(env, "SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 200");
+  const counts = Object.fromEntries((await qa(env, "SELECT COALESCE(status,'new') st, COUNT(*) n FROM inquiries GROUP BY st")).map((r) => [r.st, r.n]));
+  const rows = await qa(env, "SELECT * FROM inquiries WHERE COALESCE(status,'new')=? ORDER BY created_at DESC LIMIT 200", status);
+  const chips = INQ_TABS.map(([t, l]) => `<a class="chip" href="/admin/inquiries?status=${t}"${t === status ? ' aria-current="page"' : ""}>${l} <span>${counts[t] || 0}</span></a>`).join("");
   const list = rows.map((r) => `<li class="row"><i class="bar" style="background:${esc(sites[r.site]?.accent || "#888")}"></i><div><div class="meta"><b>${esc(sites[r.site]?.name || r.site)}</b> · <span class="tag ${r.kind === "ad" ? "warn" : "ok"}">${r.kind === "ad" ? "Advertising" : "Article submission"}</span> · ${esc(fmtET(r.created_at))}</div>
-<p class="t">${esc(r.name)}${r.company ? ` · ${esc(r.company)}` : ""}</p><p class="d">${esc(r.message)}</p>${r.link ? `<p class="small mono">${esc(r.link)}</p>` : ""}</div><div class="acts"><span class="mono small">${esc(r.email)}</span></div></li>`).join("");
-  return adminShell(env, "/admin/inquiries", "Inquiries", "Article submissions and advertising requests from every site's Write or advertise page.",
-    `<section class="card">${list ? `<ul class="rows">${list}</ul>` : '<p class="empty"><b>No inquiries yet.</b></p>'}</section>`);
+<a class="t" href="/admin/inquiries/${r.id}">${esc(r.name || "(no name)")}${r.company ? ` · ${esc(r.company)}` : ""}</a><p class="d">${esc(r.message)}</p></div><div class="acts"><a class="b sec sm" href="/admin/inquiries/${r.id}">Open</a></div></li>`).join("");
+  const empty = status === "new" ? "<b>Inbox is clear.</b> New article submissions and ad requests land here." : "<b>Nothing here.</b>";
+  return adminShell(env, "/admin/inquiries", "Inquiries", "Article submissions and advertising requests from every site's Write or advertise page. Obvious bot posts go straight to Spam.",
+    `<nav class="chips">${chips}</nav><section class="card">${list ? `<ul class="rows">${list}</ul>` : `<p class="empty">${empty}</p>`}</section>`);
+}
+async function adminInquiry(env, id) {
+  await inqReady(env);
+  const r = await q1(env, "SELECT * FROM inquiries WHERE id=?", id);
+  if (!r) return null;
+  const site = (await allSites(env)).find((s) => s.id === r.site);
+  const st = r.status || "new";
+  const kind = r.kind === "ad" ? "Advertising request" : "Article submission";
+  const linkOk = /^https?:\/\//i.test(r.link || "");
+  const field = (k, v) => `<tr><th style="text-align:left;padding:8px 16px 8px 0;color:var(--mut);font-weight:500;vertical-align:top;white-space:nowrap">${k}</th><td style="padding:8px 0;word-break:break-word">${v}</td></tr>`;
+  const subj = encodeURIComponent(`Re: your ${r.kind === "ad" ? "advertising enquiry" : "article submission"} to ${site?.name || r.site}`);
+  const act = (to, label, cls) => `<form class="il" method="post" action="/admin/inquiries/${r.id}/${to}"><button class="${cls}">${label}</button></form>`;
+  const acts = [
+    st !== "handled" ? act("handled", "Mark handled", "b pri sm") : "",
+    st !== "spam" ? act("spam", "Spam", "b dng sm") : "",
+    st !== "new" ? act("new", "Move to inbox", "b sec sm") : "",
+    `<a class="b sec sm" href="/admin/inquiries?status=${st}">Back</a>`,
+  ].join(" ");
+  const flag = st === "spam" ? '<p class="small" style="color:var(--bad);margin:0 0 12px">Marked as spam. Do not reply or open the link.</p>' : "";
+  return adminShell(env, "/admin/inquiries", `${kind} #${r.id}`, `${esc(site?.name || r.site)} · ${esc(fmtET(r.created_at))} · ${st === "new" ? "Inbox" : st === "handled" ? "Handled" : "Spam"}`,
+    `<section class="card">${flag}<table style="border-collapse:collapse;width:100%">
+${field("From", esc(r.name || "—"))}
+${field("Email", r.email ? (st === "spam" ? `<span class="mono">${esc(r.email)}</span>` : `<a class="mono" href="mailto:${esc(r.email)}?subject=${subj}">${esc(r.email)}</a>`) : "—")}
+${field("Company", esc(r.company || "—"))}
+${field(r.kind === "ad" ? "Website" : "Draft link", r.link ? (linkOk && st !== "spam" ? `<a href="${esc(r.link)}" target="_blank" rel="noopener nofollow noreferrer">${esc(r.link)}</a>` : `<span class="mono">${esc(r.link)}</span>`) : "—")}
+${field("Site", esc(site?.name || r.site))}
+</table>
+<h3 style="margin:18px 0 8px;font-size:14px">Message</h3><div style="white-space:pre-wrap;line-height:1.55;background:var(--soft);border-radius:8px;padding:14px">${esc(r.message || "")}</div>
+<div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">${acts}</div></section>`);
 }
 
 // ---------- traffic + Google News ----------
@@ -1567,7 +1628,8 @@ async function rankJobs(env, engines, limit = RANK_PER_RUN) {
   for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) jobs.push(l[i]);
   if (!jobs.length) return { ctx, pick: [] };
   // never-checked and last-failed jobs first (in round-robin order), then the least recently checked
-  const last = Object.fromEntries((await qa(env, "SELECT site, lower(query) query, engine, MAX(at) at, url FROM gn_ranks GROUP BY site, lower(query), engine")).map((r) => [`${r.site}|${r.query}|${r.engine}`, String(r.url || "").startsWith("error:") ? "" : r.at]));
+  // rank_last keeps one row per (site, query, engine): reading it costs ~1k rows, not the whole gn_ranks history
+  const last = Object.fromEntries((await qa(env, "SELECT site, query, engine, at, ok FROM rank_last")).map((r) => [`${r.site}|${r.query}|${r.engine}`, r.ok ? r.at : ""]));
   const pick = jobs.map((j, i) => [last[j.join("|")] || "", i, j]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).slice(0, limit).map((x) => x[2]);
   return { ctx, pick };
 }
@@ -1599,15 +1661,20 @@ function rankMatch(e, c, text) {
 async function rankSave(env, at, sid, q, e, found) {
   if (found?.error) {
     const err = String(found.error).slice(0, 80);
-    const ok = await env.DB.prepare("SELECT 1 FROM gn_ranks WHERE site=? AND lower(query)=lower(?) AND engine=? AND url NOT LIKE 'error:%' AND at>? LIMIT 1")
-      .bind(sid, q, e, new Date(Date.now() - 86400000).toISOString()).first();
+    const ok = await env.DB.prepare("SELECT 1 FROM rank_last WHERE site=? AND query=? AND engine=? AND ok=1 AND at>?")
+      .bind(sid, String(q).toLowerCase(), e, new Date(Date.now() - 86400000).toISOString()).first();
     if (ok) return; // keep showing the last good result; the job is retried on its normal turn
-    return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
+    await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,NULL,?,NULL,?,?)")
       .bind(sid, at, q, `check failed: ${err}`, e, `error:${err}`).run();
+    return rankMark(env, at, sid, q, e, 0);
   }
-  return env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
+  await env.DB.prepare("INSERT INTO gn_ranks (site, at, query, position, title, post_id, engine, url) VALUES (?,?,?,?,?,?,?,?)")
     .bind(sid, at, q, found?.position ?? null, found?.title || "", found?.post_id ?? null, e, found?.url || "").run();
+  return rankMark(env, at, sid, q, e, 1);
 }
+
+const rankMark = (env, at, sid, q, e, ok) => env.DB.prepare("INSERT INTO rank_last (site, query, engine, at, ok) VALUES (?,?,?,?,?) ON CONFLICT(site, query, engine) DO UPDATE SET at=excluded.at, ok=excluded.ok")
+  .bind(sid, String(q).toLowerCase(), e, at, ok).run().catch(() => {});
 
 async function rankCheck(env) {
   const at = now(), { ctx, pick } = await rankJobs(env, CRON_ENGINES);
@@ -1623,8 +1690,13 @@ async function rankCheck(env) {
     }
     await rankSave(env, at, sid, q, e, found);
   }
-  await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
-  await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+  // cleanup once a day (03:00-03:29 UTC run), not every 30 minutes: each delete reads its whole range
+  const d = new Date();
+  if (d.getUTCHours() === 3 && d.getUTCMinutes() < 30) {
+    await env.DB.prepare("DELETE FROM views WHERE day<?").bind(dayISO(120)).run();
+    await env.DB.prepare("DELETE FROM gn_ranks WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+    await env.DB.prepare("DELETE FROM rank_last WHERE at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
+  }
   return pick.length;
 }
 
@@ -1682,20 +1754,14 @@ ${posts.length ? `<p style="${F};font-size:13px;font-weight:700;letter-spacing:.
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:12px;overflow:hidden">
 <tr><td style="background:#111;padding:22px 20px;border-bottom:4px solid ${esc(ac)}"><a href="${esc(base)}/" style="${SF};font-size:24px;font-weight:700;color:#fff;text-decoration:none">${esc(s.name)}<span style="color:${esc(ac)}"> Brief</span></a><p style="${F};font-size:13px;color:#bbb;margin:6px 0 0">${esc(date)}</p></td></tr>
 <tr><td style="padding:28px 20px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${intro}${toc}${posts.map((p, i) => story(p, i === 0)).join("")}</table></td></tr>${cross}
-<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(s.name)}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · <a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
+<tr><td style="padding:20px;background:#fafafa;border-top:1px solid #eee"><p style="${F};font-size:13px;line-height:1.6;color:#666;margin:0"><a href="${esc(base)}/" style="color:#666">${esc(s.name)}</a> · <a href="${esc(base)}/contribute?kind=ad" style="color:#666">Advertise</a> · ${follows(s).map(([n, u]) => `<a href="${u}" style="color:#666">${n}</a> · `).join("")}<a href="${esc(unsub)}" style="color:#666">Unsubscribe</a></p>
 <p style="${F};font-size:12px;line-height:1.5;color:#999;margin:10px 0 0">${esc(s.postal_address || "[Postal address required before sending]")}</p></td></tr>
 </table></td></tr></table></body></html>`;
 }
 
 const SIGNUP_IP_CAP = 5; // signups per IP, per hour
-const MIN_FILL_MS = 3000; // a real person takes longer than this from page load to submit
-async function turnstileOk(env, token, ip) {
-  if (!token) return false;
-  const body = new FormData();
-  body.append("secret", env.TURNSTILE_SECRET); body.append("response", String(token));
-  if (ip) body.append("remoteip", ip);
-  try { return !!(await (await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body })).json()).success; } catch { return false; }
-}
+const SIGNUP_IP_DAY_CAP = 10; // signups per IP, per day
+const SIGNUP_SITE_CAP = 30; // new pending signups per site, per hour
 const hourAgo = () => new Date(Date.now() - 36e5).toISOString();
 
 // Does the domain accept mail? MX first, then the implicit A-record fallback. A DNS outage lets the signup through.
@@ -1710,23 +1776,21 @@ async function hasMail(domain) {
   try { return (await ask("MX")) || (await ask("A")); } catch { return true; }
 }
 
+// Double opt-in: a signup is stored as pending and gets a confirmation link. Only a click on that link
+// (confirmPage) puts the address on the list and sends the welcome email with the free guide.
 const CONFIRM_CAP = 60; // confirmation emails per site, per hour
-const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND confirm_sent_at>?", s.id, hourAgo()))?.n || 0) >= CONFIRM_CAP;
-async function sendConfirm(env, s, row) {
-  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`, false);
+const confirmCapped = async (env, s) => ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND (confirm_sent_at>? OR remind_sent_at>?)", s.id, hourAgo(), hourAgo()))?.n || 0) >= CONFIRM_CAP;
+async function sendConfirm(env, s, row, reminder = false) {
+  const m = confirmEmail(s, `${pubBase(s)}/confirm?u=${row.id}&t=${await confirmToken(env, row.id)}`, reminder);
   await env.EMAIL.send({ from: `${s.name} <${s.from_email}>`, to: row.email, subject: m.subject, html: m.html, text: m.text });
-  await env.DB.prepare("UPDATE subscribers SET confirm_sent_at=? WHERE rowid=?").bind(now(), row.id).run();
+  await env.DB.prepare(`UPDATE subscribers SET ${reminder ? "remind_sent_at" : "confirm_sent_at"}=? WHERE rowid=?`).bind(now(), row.id).run();
 }
-
-// Double opt-in: a signup is pending until the confirmation link is clicked; only then does it join the list and get the welcome.
-// Suppressed and unsubscribed addresses are never revived from the public form.
 async function startSignup(env, s, email, { source, post, topic, ip }) {
   const row = await q1(env, "SELECT rowid id, COALESCE(status,'active') status, confirm_sent_at FROM subscribers WHERE site=? AND email=?", s.id, email);
-  if (row && row.status !== "pending") return;
-  if (row?.confirm_sent_at && row.confirm_sent_at > hourAgo()) return;
+  if (row?.status === "active" || (row?.confirm_sent_at && row.confirm_sent_at > hourAgo())) return;
   let id = row?.id;
   if (row) {
-    await env.DB.prepare("UPDATE subscribers SET source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=? WHERE rowid=?").bind(source, post, topic, ip, row.id).run();
+    await env.DB.prepare("UPDATE subscribers SET status='pending', confirmed_at=NULL, source=?, source_post=?, topic=COALESCE(?,topic), ip_hash=?, confirm_sent_at=NULL, remind_sent_at=NULL WHERE rowid=?").bind(source, post, topic, ip, id).run();
   } else {
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO subscribers (site, email, created_at, status, source, source_post, topic, ip_hash) VALUES (?,?,?,'pending',?,?,?,?)").bind(s.id, email, now(), source, post, topic, ip).run();
     if (!ins.meta?.changes) return;
@@ -1735,14 +1799,17 @@ async function startSignup(env, s, email, { source, post, topic, ip }) {
   if (senderReady(env, s) && !(await confirmCapped(env, s))) await sendConfirm(env, s, { id, email });
 }
 
-// Pending signups whose confirmation email was held (cap or sender not ready) get it on the next cron run. No reminders.
+// Cron: send confirmations the hourly cap held back, and one reminder 2 days later. Pending rows never activate on their own.
 async function sendPendingConfirms(env) {
-  const since = new Date(Date.now() - 2 * 864e5).toISOString();
-  const rows = await qa(env, "SELECT rowid id, site, email FROM subscribers WHERE status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", since);
-  for (const r of rows) {
-    const s = await getSite(env, r.site);
-    if (!s || !senderReady(env, s) || (await confirmCapped(env, s))) continue;
-    await sendConfirm(env, s, r).catch(() => {});
+  const twoDays = new Date(Date.now() - 2 * 864e5).toISOString(), week = new Date(Date.now() - 7 * 864e5).toISOString();
+  for (const s of await allSites(env)) {
+    if (!senderReady(env, s)) continue;
+    const fresh = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND confirm_sent_at IS NULL AND created_at>? ORDER BY rowid LIMIT 50", s.id, twoDays);
+    const remind = await qa(env, "SELECT rowid id, email FROM subscribers WHERE site=? AND status='pending' AND remind_sent_at IS NULL AND confirm_sent_at<? AND confirm_sent_at>? ORDER BY rowid LIMIT 50", s.id, twoDays, week);
+    for (const [rows, rem] of [[fresh, false], [remind, true]]) for (const r of rows) {
+      if (await confirmCapped(env, s)) break;
+      await sendConfirm(env, s, r, rem).catch((e) => console.error("confirm", s.id, String(e?.message || e)));
+    }
   }
 }
 
@@ -1787,7 +1854,7 @@ function emailText(s, kind, posts, unsub, extras = {}) {
   const body = posts.map((p) => `${noCite(p.title)}\n${p.dek ? noCite(p.dek) + "\n" : ""}${base}/${p.slug}`).join("\n\n");
   const guide = extras.magnet ? `Your free guide: ${extras.magnet.title}\n${extras.magnet.url}\n\n` : "";
   const more = (extras.cross || []).length ? `\n\nYou may also like\n${extras.cross.map((c) => `${c.name} covers ${c.beat}. Add this Brief: ${c.url}`).join("\n")}` : "";
-  return `${head}\n\n${guide}${body}${more}\n\n--\n${s.name}: ${base}/\nUnsubscribe: ${unsub}\n${s.postal_address || ""}\n`;
+  return `${head}\n\n${guide}${body}${more}\n\n--\n${s.name}: ${base}/\n${follows(s).map(([n, u]) => `${n}: ${u}\n`).join("")}Unsubscribe: ${unsub}\n${s.postal_address || ""}\n`;
 }
 
 async function sendCampaign(env, c) {
@@ -1836,6 +1903,40 @@ async function sendHeld(env, kind) {
 }
 
 // GitHub's own schedule never fires on this repo, so the Worker cron kicks the newsroom cycle at the top of each hour.
+// ---------- stall guard ----------
+// Twice now every newsroom stopped drafting for days with no sign anywhere (Workers AI allowance drained by
+// another Worker on the account). These make a stall loud: a line in the admin activity feed, a red banner on
+// the overview, and a GitHub issue on suncal/autoblog (GitHub emails the owner).
+const STALE_HOURS = 36;
+async function noteAiQuota(env, msg) {
+  try {
+    const last = await env.DB.prepare("SELECT at FROM runs WHERE site='system' AND summary LIKE 'AI quota%' ORDER BY id DESC LIMIT 1").first();
+    if (last && Date.now() - Date.parse(last.at) < 3600e3) return;
+    await env.DB.prepare("INSERT INTO runs (at, site, summary) VALUES (?,?,?)").bind(now(), "system",
+      "AI quota used up: Workers AI daily free allowance is exhausted, so drafts fail until it resets (about 00:00 UTC). " + msg.slice(0, 120)).run();
+  } catch (e) { console.error("noteAiQuota", String(e?.message || e)); }
+}
+async function staleSites(env) {
+  const since = new Date(Date.now() - STALE_HOURS * 3600e3).toISOString();
+  return qa(env, "SELECT s.id, s.name, (SELECT MAX(created_at) FROM posts p WHERE p.site=s.id) last FROM sites s WHERE s.enabled=1 AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.site=s.id AND p.created_at>=?) ORDER BY s.id", since);
+}
+async function stallAlert(env) {
+  // once a day at 21:00 UTC (cron slot 42), after the 18:00 catch-up cycle; the free AI allowance frees up ~12-13 UTC
+  const d = new Date();
+  if (d.getUTCHours() !== 21 || d.getUTCMinutes() >= 30 || !env.GH_DISPATCH_TOKEN) return;
+  const stale = await staleSites(env);
+  if (!stale.length) return;
+  const gh = (path, init = {}) => fetch("https://api.github.com/repos/suncal/autoblog" + path, { ...init,
+    headers: { authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "autoblog-worker", "content-type": "application/json" } });
+  const quota = await env.DB.prepare("SELECT at, summary FROM runs WHERE site='system' AND summary LIKE 'AI quota%' AND at>? ORDER BY id DESC LIMIT 1").bind(new Date(Date.now() - 864e5).toISOString()).first();
+  const body = `No new drafts in ${STALE_HOURS}h for: ${stale.map((x) => `**${x.name}** (last ${x.last || "never"})`).join(", ")}.\n\n` +
+    (quota ? `Likely cause: ${quota.summary} (seen ${quota.at}).\n\nCheck which Worker uses Workers AI: Cloudflare dashboard > AI > Workers AI usage.` : "Check the latest AutoBlog cycle run in Actions for the error.");
+  const open = await gh("/issues?state=open&labels=stall&per_page=5").then((r) => r.ok ? r.json() : []).catch(() => []);
+  const r = open.length ? await gh(`/issues/${open[0].number}/comments`, { method: "POST", body: JSON.stringify({ body }) })
+    : await gh("/issues", { method: "POST", body: JSON.stringify({ title: `AutoBlog stalled: ${stale.length} site(s) not drafting`, body, labels: ["stall"] }) });
+  if (!r.ok) console.error("stallAlert github", r.status, (await r.text()).slice(0, 200));
+}
+
 async function dispatchCycle(env) {
   // CYCLE_MINUTES: 30 = every Worker cron tick, 60 = hourly, 120 = every two hours (Actions minutes are the limit on a private repo)
   const every = Math.max(30, Number(env.CYCLE_MINUTES) || 60), now = new Date();
@@ -1993,6 +2094,8 @@ async function handle(req, env, ctx) {
   const url = new URL(req.url);
   let p = url.pathname;
   const m = req.method;
+  TS_KEY = tsOn(env) ? env.TURNSTILE_SITEKEY : "";
+  { const t = Date.now(); FT = `${t}.${(await hmac(env, "ft|" + t)).slice(0, 16)}`; }
   const html = (h, status = 200, extra = {}) => new Response(h, { status, headers: { "content-type": "text/html; charset=utf-8", ...extra } });
   const go = (loc) => new Response(null, { status: 303, headers: { location: loc } });
 
@@ -2022,7 +2125,15 @@ async function handle(req, env, ctx) {
     if (p === "/api/ai/chat" && m === "POST") {
       const b = await req.json();
       const model = b.model === "check" ? CHECK_MODEL : WRITE_MODEL;
-      const r = await env.AI.run(model, { messages: b.messages, max_tokens: b.max_tokens || 2048, temperature: b.temperature ?? 0.4, ...(b.response_format ? { response_format: b.response_format } : {}) });
+      let r;
+      try {
+        r = await env.AI.run(model, { messages: b.messages, max_tokens: b.max_tokens || 2048, temperature: b.temperature ?? 0.4, ...(b.response_format ? { response_format: b.response_format } : {}) });
+      } catch (e) {
+        const msg = String(e?.message || e);
+        // 4006 = the account's shared 10k-neuron daily Workers AI allowance is gone (any Worker on the account can use it up).
+        if (/4006|daily free allocation|neurons/i.test(msg)) { await noteAiQuota(env, msg); return json({ error: msg, quota: true }, 429); }
+        throw e;
+      }
       return json({ text: typeof r.response === "string" ? r.response : JSON.stringify(r.response), usage: r.usage || null });
     }
     if (p === "/api/ai/image" && m === "POST") {
@@ -2153,7 +2264,14 @@ async function handle(req, env, ctx) {
     if (p === "/admin/sites" && m === "GET") return html(await adminSites(env));
     if (p === "/admin/subscribers") return html(await adminSubscribers(req, env));
     if (p === "/admin/subscribers.csv") return subscribersCsv(req, env);
-    if (p === "/admin/inquiries") return html(await adminInquiries(env));
+    if (p === "/admin/inquiries") return html(await adminInquiries(env, url.searchParams.get("status") || "new"));
+    const iq = p.match(/^\/admin\/inquiries\/(\d+)(?:\/(handled|spam|new))?$/);
+    if (iq && !iq[2] && m === "GET") { const h = await adminInquiry(env, +iq[1]); return h ? html(h) : html("Not found", 404); }
+    if (iq && iq[2] && m === "POST") {
+      await inqReady(env);
+      await env.DB.prepare("UPDATE inquiries SET status=? WHERE id=?").bind(iq[2], +iq[1]).run();
+      return go(iq[2] === "new" ? `/admin/inquiries/${iq[1]}` : `/admin/inquiries?status=new`);
+    }
     if (p === "/admin/opinion" && m === "GET") return html(await adminOpinion(env));
     if (p === "/admin/opinion" && m === "POST") {
       const r = await saveOpinion(env, await req.formData());
@@ -2252,21 +2370,20 @@ async function handle(req, env, ctx) {
     const page = (h, p, code = 200) => html(shell({ s, title: h, noindex: true, body: `${s ? header(s, base) : ""}<main class="idx"><h1>${esc(h)}</h1>${p}</main>${s ? footer(s, base) : ""}` }), code);
     const back = '<p><a href="javascript:history.back()">Go back</a></p>';
     if (!s || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return page("That email address doesn't look right.", back, 400);
-    if (isBot(f.get("hp_field"))) return page("Check your email.", `<p><a href="${esc(base)}/">Back to the news</a></p>`);
-    // Bots post straight to /subscribe: no page-load timer, or submitted within 3s of the page loading.
-    const el = Number(f.get("el"));
-    if (!(el >= MIN_FILL_MS)) return page("Please try again.", `<p class="dek">Something went wrong with the form. Reload the page and sign up again.</p>${back}`, 400);
-    if (env.TURNSTILE_SECRET && !(await turnstileOk(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip"))))
-      return page("Please try again.", `<p class="dek">We couldn't confirm you're a person. Reload the page and sign up again.</p>${back}`, 400);
+    if (isBot(f.get("hp_field")) || !(await ftOk(env, f.get("ft")))) return page("Check your email.", `<p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
+    if (!(await verifyTurnstile(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip")))) return page("We couldn't check that you're human.", `<p class="dek">Please go back and try again.</p>${back}`, 403);
     const fix = suggestEmail(email);
     if (fix) {
-      const keep = ["site", "form", "post", "topic"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("") + `<input type="hidden" name="el" value="${esc(String(f.get("el") || ""))}">`;
-      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none">${tsWidget()}<button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
+      const keep = ["site", "form", "post", "topic", "ft"].map((k) => `<input type="hidden" name="${k}" value="${esc(f.get(k) || "")}">`).join("");
+      return page("Did you mean this address?", `<p class="dek">You typed ${esc(email)}.</p><form method="post" action="/subscribe">${keep}<input type="hidden" name="email" value="${esc(fix)}"><input type="text" name="hp_field" value="" tabindex="-1" autocomplete="off" style="display:none">${tsBox(TS_KEY)}<button class="btn">Use ${esc(fix)}</button></form>${back}`, 400);
     }
     if (isDisposable(email) || !(await hasMail(email.slice(email.lastIndexOf("@") + 1)))) return page("That address can't receive our emails.", `<p class="dek">Please use an inbox you check, like your personal or work email.</p>${back}`, 400);
     const ip = req.headers.get("cf-connecting-ip") ? (await hmac(env, `ip|${req.headers.get("cf-connecting-ip")}`)).slice(0, 24) : null;
-    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND created_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP)
+    if (ip && ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND created_at>?", ip, hourAgo()))?.n || 0) >= SIGNUP_IP_CAP
+      || ((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE ip_hash=? AND created_at>?", ip, new Date(Date.now() - 86400000).toISOString()))?.n || 0) >= SIGNUP_IP_DAY_CAP)
       return page("Too many signups from this connection.", `<p class="dek">Please try again in an hour.</p>${back}`, 429);
+    if (((await q1(env, "SELECT COUNT(*) n FROM subscribers WHERE site=? AND status='pending' AND created_at>?", s.id, hourAgo()))?.n || 0) >= SIGNUP_SITE_CAP)
+      return page("Signups are busy right now.", `<p class="dek">Please try again in an hour.</p>${back}`, 429);
     ctx.waitUntil(startSignup(env, s, email, { source: cleanSource(f.get("form")), post: cleanPost(f.get("post")), topic: cleanTopic(f.get("topic"), deskNames(s)), ip }).catch(() => {}));
     return page("Check your email.", `<p class="dek">We sent a confirmation link to ${esc(email)}. Click it to finish signing up and get your free guide. It can take a few minutes and may land in spam.</p><p><a href="${esc(base)}/">Back to the news</a></p>`);
   }
@@ -2332,6 +2449,11 @@ async function handle(req, env, ctx) {
       if (!COINS.some((c) => c[0] === sym) || !CHART_RANGES[r]) return new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } });
       return edgeCached(req, `cc/${sym}/${r}`, CHART_RANGES[r][2], () => coinChart(sym, r));
     }
+    if (s.id === "cr" && rest === "1099-da") {
+      const base = siteBase(req, s);
+      const signup = nlForm(s, "", "Get the free Form 1099-DA Checklist", "Every step for checking your form and filling in Form 8949, plus the CryptoBorne Brief. Free, unsubscribe any time.", [], { form: "1099-da" });
+      return html(shell({ s, title: `Will I get a Form 1099-DA? Free crypto tax checker | ${s.name}`, desc: "Answer four questions to see if a crypto broker will send you a Form 1099-DA, what it shows, and which Form 8949 box each sale goes in. Sourced from IRS pages.", canonical: `${base}/1099-da`, noindex: !indexable(s), body: `${header(s, base)}${daBody({ esc, base, signup })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
+    }
     if (s.id === "cr" && rest === "bloom") {
       const base = siteBase(req, s);
       return html(shell({ s, title: `Market Bloom: the whole crypto market in one picture | ${s.name}`, desc: "Every cryptocurrency CoinLore tracks, drawn as one spiral: sized by market cap, coloured by 1h, 24h or 7-day move. Zoom in to find any coin.", canonical: `${base}/bloom`, noindex: !indexable(s), body: `${header(s, base)}${bloomBody({ esc, base })}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, { ...robots, "cache-control": "public, max-age=300" });
@@ -2355,7 +2477,7 @@ async function handle(req, env, ctx) {
     if (rest === "guide") {
       const base = siteBase(req, s), m = MAGNETS[s.id];
       if (m?.url) return Response.redirect(m.url, 302);
-      if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
+      if (m) return html(shell({ s, title: `${m.title} | ${s.name}`, desc: `A free guide from ${s.name}: ${m.pitch}.`, noindex: true, body: `${header(s, base)}${guideBody(s, m, nlForm(s, "", `Get the ${s.name} Brief`, `The day's ${s.beat}, with sources on every story.`, [], { form: "guide" }))}${s.id === "cr" ? `<p class="gd" style="text-align:center;margin:0 auto 40px">Not sure a 1099-DA applies to you? <a href="${esc(base)}/1099-da">Try the free 1099-DA checker</a>.</p>` : ""}${footer(s, base)}` }).replace("</body>", `${BEACON(s)}</body>`), 200, robots);
     }
     const legal = { about: [aboutPage, `About ${s.name} News`, `How ${s.name} News reports ${s.beat}: sources, editing and corrections.`], privacy: [privacyPage, `Privacy policy | ${s.name}`, `What ${s.name} News collects and why.`], terms: [termsPage, `Terms of use | ${s.name}`, `Terms for reading and using ${s.name} News.`], "editorial-policy": [editorialPage, `Editorial policy | ${s.name}`, `How ${s.name} News sources, writes, checks and corrects its stories, and how it handles AI and conflicts of interest.`], "ads-disclosure": [adsPage, `Advertising disclosure | ${s.name}`, `How ${s.name} News is funded and how ads are labeled and kept apart from the news.`], "risk-disclaimer": [riskPage, `Risk disclaimer | ${s.name}`, `${s.name} News is not financial advice. Read the risks before acting on anything here.`] }[rest];
     if (legal) { const base = siteBase(req, s); return html(shell({ s, title: legal[1], desc: legal[2], canonical: `${base}/${rest}`, body: legal[0](s, base), noindex: !indexable(s) }).replace("</body>", `${BEACON(s)}</body>`), 200, robots); }
@@ -2374,9 +2496,13 @@ async function handle(req, env, ctx) {
       const g = (k, n) => String(f.get(k) || "").trim().slice(0, n);
       const kind = g("kind", 10) === "ad" ? "ad" : "article", email = g("email", 200).toLowerCase(), name = g("name", 120), fmt = AD_FORMATS[g("format", 20)], msg = g("message", 5000) && (kind === "ad" && fmt ? `[${fmt}] ` : "") + g("message", 5000);
       if (g("website", 10)) return html(shell({ s, title: "Thanks", noindex: true, body: `${header(s, base)}<main class="idx"><h1>Thanks, we got it.</h1></main>${footer(s, base)}` }));
+      if (!(await verifyTurnstile(env, f.get("cf-turnstile-response"), req.headers.get("cf-connecting-ip")))) return html(shell({ s, title: "Please try again", noindex: true, body: contributePage(s, base, kind, "We couldn't check that you're human. Please try again.") }), 403);
       if (!name || !msg || !/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(email)) return html(shell({ s, title: "Check the form", noindex: true, body: contributePage(s, base, kind, "Please add your name, a valid email and a message.") }), 400);
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS inquiries (id INTEGER PRIMARY KEY, site TEXT, kind TEXT, name TEXT, email TEXT, company TEXT, link TEXT, message TEXT, created_at TEXT)").run();
-      await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at) VALUES (?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, g("company", 160), g("link", 400), msg, now()).run();
+      await inqReady(env);
+      const company = g("company", 160), link = g("link", 400);
+      const status = inqLooksSpam({ name, company, link, message: msg }) ? "spam" : "new";
+      await env.DB.prepare("INSERT INTO inquiries (site,kind,name,email,company,link,message,created_at,status) VALUES (?,?,?,?,?,?,?,?,?)").bind(s.id, kind, name, email, company, link, msg, now(), status).run();
       return html(shell({ s, title: "Thanks, the editor has it", noindex: true, body: `${header(s, base)}<main class="idx"><span class="eyebrow">Received</span><h1>Thanks, ${esc(name.split(" ")[0])}. The editor has it.</h1><p class="dek">We read every ${kind === "ad" ? "advertising request" : "pitch"} and reply to ${esc(email)} if it's a fit.</p><p><a href="${esc(base)}/">Back to the news</a></p></main>${footer(s, base)}` }));
     }
     if (rest === "news-sitemap.xml") return renderNewsSitemap(req, env, s);
@@ -2398,15 +2524,15 @@ async function handle(req, env, ctx) {
 
 export default {
   async fetch(req, env, ctx) {
-    TS_KEY = env.TURNSTILE_SITE_KEY || "";
     try { return await handle(req, env, ctx); }
-    catch (e) { return json({ error: String(e?.message || e) }, 500); }
+    catch (e) { console.error("handler error", new URL(req.url).pathname, String(e?.message || e)); return json({ error: String(e?.message || e) }, 500); }
   },
   async scheduled(ev, env, ctx) {
     ctx.waitUntil(rankCheck(env));
     ctx.waitUntil(dispatchCycle(env).catch(() => {}));
     ctx.waitUntil(autoPublishHeld(env, ctx).catch(() => {}));
     ctx.waitUntil(kwSweep(env).catch(() => {}));
+    ctx.waitUntil(stallAlert(env).catch((e) => console.error("stallAlert", String(e?.message || e))));
     // Drafts nobody reviewed (or re-imaged) within 24h are stale news: set them aside so the queue stays current.
     ctx.waitUntil(env.DB.prepare("UPDATE posts SET status='rejected', note='Set aside: not reviewed within 24h', updated_at=? WHERE status='pending_review' AND COALESCE(updated_at, created_at) < ?")
       .bind(now(), new Date(Date.now() - 864e5).toISOString()).run().catch(() => {}));

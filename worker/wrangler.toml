@@ -31,6 +31,9 @@ fallthrough = true
 # Every 30 min: Google News rank check, held-email sends, and the GitHub newsroom cycle every CYCLE_MINUTES (720 = twice a day, 00:00 and 12:00 UTC: fits the free 2,000 Actions minutes with the other private repos)
 [vars]
 CYCLE_MINUTES = "720"
+# Turnstile public site key (Cloudflare dashboard > Turnstile). The secret is set with `npx wrangler secret put TURNSTILE_SECRET`.
+# Turnstile stays off until both exist.
+TURNSTILE_SITEKEY = ""
 
 [triggers]
 crons = ["*/30 * * * *"]

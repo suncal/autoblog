@@ -587,6 +587,49 @@ AUDIENCE = {"bp": "small-business owners and e-commerce brands running Meta ads"
             "as": "skilled workers looking for visa-sponsored jobs abroad (state the official rule and its source; not legal advice)"}
 
 
+LD_BRIEF = """
+
+LEAPSDESK HOUSE RULES (Senior Financial & Options Editor). These override any conflicting instruction above.
+- Voice: institutional, data-first, objective. Every story must connect the news to long-dated options (LEAPS), implied volatility, drawdown and a 12-24 month valuation view.
+- Never give financial advice, price targets, or buy/sell/hold calls. Never write "you should", "we recommend", "buy now" or "sell now". Explain mechanics, not trades.
+- Banned phrases: "In conclusion", "It remains to be seen", "Navigating the waters".
+- Never invent a LEAPS score, implied-volatility figure, option price, Greek value or 52-week figure. Use a number only if a source prints it; otherwise explain the mechanism in words. Never output brackets, placeholders or template tokens such as [INSERT_...], TBD or XX.
+- Weave in naturally: the company name and ticker, "long-dated calls", "0.70-delta LEAPS", "IV crush", "intrinsic value", "drawdown check".
+- "takeaways" must be exactly 3 bullets, starting "The Catalyst:", "The Market Reaction:" and "The LEAPS Takeaway:".
+- "sections" must be exactly these 5 headings, in this order:
+  1. "What Happened (The Facts)" - the news, figures and dates, cited.
+  2. "Valuation & Drawdown Check" - where the stock sits versus its 52-week range (only if a source gives it) and what the news means for a 12-24 month holding horizon.
+  3. "LEAPS Options & Implied Volatility Impact" - how the event moves implied volatility, vega exposure and IV crush risk, and how deep in-the-money 0.70-0.80 delta calls behave versus owning shares.
+  4. "Key Risks & Catalysts Ahead" - 2-3 specific upcoming events with dates when a source gives them (earnings, regulatory rulings, product launches, macro data).
+  5. "What Isn't Known Yet" - open questions the sources leave unanswered.
+- Add these JSON keys: "seo_title": under 60 characters, containing the ticker and an options angle; "slug": lowercase-hyphenated; "primary_keyword": one search phrase; "long_tail_keywords": 3 longer search phrases. "meta_description" must be 145-155 characters and include the ticker and the LEAPS angle.
+"""
+LD_HEADS = ["What Happened", "Valuation & Drawdown", "Implied Volatility", "Risks & Catalysts"]
+LD_BANNED = ["in conclusion", "it remains to be seen", "navigating the waters"]
+LD_ADVICE = r"\b(?:price target|target price|you should (?:buy|sell|hold)|should buy|buy now|sell now|we recommend|strong buy|we rate)\b"
+LD_PLACEHOLDER = r"\[(?!\d+\])[^\]]*\]|\bINSERT_|\bTBD\b|\bXX\b"
+
+
+def ld_gate(d):
+    """LeapsDesk editor brief: hard rules fail the draft, SEO sizes only warn."""
+    txt = all_text(d) + " " + " ".join(str(d.get(k) or "") for k in ("seo_title", "slug", "primary_keyword"))
+    heads = " | ".join(str(x.get("h", "")) for x in d.get("sections") or [])
+    tk = d.get("takeaways") or []
+    prob = [f"missing section '{h}'" for h in LD_HEADS if h.lower() not in heads.lower()]
+    prob += [f"banned phrase '{b}'" for b in LD_BANNED if b in txt.lower()]
+    prob += [f"advice language '{m}'" for m in sorted(set(re.findall(LD_ADVICE, txt, flags=re.I)))]
+    prob += [f"placeholder '{m}'" for m in sorted(set(re.findall(LD_PLACEHOLDER, txt)))]
+    for lab in ("The Catalyst:", "The Market Reaction:", "The LEAPS Takeaway:"):
+        if not any(str(t).strip().startswith(lab) for t in tk):
+            prob.append(f"takeaway '{lab}' missing")
+    st, md = str(d.get("seo_title") or ""), str(d.get("meta_description") or "")
+    seo = ([f"seo_title {len(st)} chars (need 1-59)"] if not 0 < len(st) < 60 else []) + \
+          ([f"meta {len(md)} chars (brief wants 145-155)"] if not 145 <= len(md) <= 155 else []) + \
+          ([f"long_tail_keywords {len(d.get('long_tail_keywords') or [])} (need 3)"] if len(d.get("long_tail_keywords") or []) != 3 else [])
+    return ({"name": "L LeapsDesk brief", "pass": not prob, "detail": "; ".join(prob) or "structure, tone and no-advice rules met"},
+            {"name": "L2 LeapsDesk SEO", "pass": not seo, "warn": True, "detail": "; ".join(seo) or f"seo_title {len(st)} chars, meta {len(md)} chars"})
+
+
 def extract_json(t):
     t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
     i, j = t.find("{"), t.rfind("}")
@@ -620,7 +663,7 @@ def repair_json(t):
 
 def write(s, sources, feedback=None):
     src = "\n\n".join(f"[{n}] {x['publisher']} — \"{x['title']}\" ({x['date'].astimezone(ET_TZ):%b %d, %Y %H:%M} ET)\n{x['text']}" for n, x in enumerate(sources, 1))
-    msgs = [{"role": "system", "content": SYSTEM.format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers"), shop=SHOP if s["id"] == "cb" else "")},
+    msgs = [{"role": "system", "content": SYSTEM.format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers"), shop=SHOP if s["id"] == "cb" else "") + (LD_BRIEF if s["id"] == "ld" else "")},
             {"role": "user", "content": f"SOURCES\n\n{src}\n\nWrite the article now: 5 sections x 3 paragraphs x 3-4 sentences."}]
     if feedback:
         msgs += [{"role": "assistant", "content": json.dumps(feedback["draft"])},
@@ -644,7 +687,7 @@ def expand(s, sources, d):
             continue
         cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", " ".join(paras)) if 0 < int(n) <= len(sources)} | {1})
         src = "\n\n".join(f"[{n}] {sources[n - 1]['publisher']}\n{sources[n - 1]['text'][:2500]}" for n in cited)
-        msgs = [{"role": "system", "content": SYSTEM.split("Return ONLY")[0].format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers"))},
+        msgs = [{"role": "system", "content": SYSTEM.split("Return ONLY")[0].format(name=s["name"], beat=s["beat"], audience=AUDIENCE.get(s["id"], "readers")) + (LD_BRIEF.split("- \"takeaways\"")[0] if s["id"] == "ld" else "")},
                 {"role": "user", "content": f"SOURCES\n\n{src}\n\nArticle: {d.get('title', '')}\nSection heading: {sec.get('h', '')}\nCurrent draft: {json.dumps(paras)}\n\n"
                  "Rewrite this section as exactly 3 paragraphs. Each paragraph has 3-4 complete sentences (50-65 words) and at least one [n] citation using the numbers above. "
                  "Add concrete facts, names and figures from the sources; do not repeat other sections. Return ONLY JSON: {\"paras\": [\"...\", \"...\", \"...\"]}"}]
@@ -959,7 +1002,8 @@ HINTS = {"3": "Remove or correct every number listed; use only figures printed i
          "5": "Body must be 650-900 words: 5 sections x 3 paragraphs x 3-4 sentences, each sentence under 22 words.",
          "6": "Remove the flagged words and keep a neutral, cited tone. Never repeat a phrase or reuse a sentence opening; each paragraph must add a new fact, name, number or consequence, not restate the last one.",
          "C": "Write money only in US dollars as the sources state it. Delete every rupee/pound/euro/yen figure and any crore/lakh wording instead of converting it.",
-         "8": "title 50-95 chars as a full news headline (subject, verb, key fact), meta_description 120-155 characters, 4-6 sections."}
+         "L": "Follow the LeapsDesk house rules exactly: the 5 required section headings, the 3 labelled takeaways, no advice or price targets, no banned phrases, and delete every bracketed placeholder or invented option/IV figure.",
+ "8": "title 50-95 chars as a full news headline (subject, verb, key fact), meta_description 120-155 characters, 4-6 sections."}
 
 
 def qc(s, d, sources):
@@ -1009,6 +1053,8 @@ def qc(s, d, sources):
                ([f"non-US currency: {', '.join(sorted(set(foreign)))}"] if foreign else [])
     add("C Currency (US readers)", not cur_prob, "; ".join(cur_prob) or "money in US dollars")
     add("8 Schema and metadata", not schema_prob, "; ".join(schema_prob) or f"title {len(title)} chars, meta {len(md)} chars, {len(secs)} sections")
+    if s["id"] == "ld":
+        g.extend(ld_gate(d))
     return g
 
 
@@ -1353,7 +1399,7 @@ def run_site(s, args):
         d["log"] = [[NOW.isoformat(), "Published."]]
         srcs = [{"name": x["publisher"], "url": x["url"], "title": x["title"], "date": x["date"].isoformat()} for x in sources]
         failed = [x["name"] for x in gates if not x["pass"] and not x.get("warn")]
-        res = api("/api/drafts", {"site": s["id"], "slug": slugify(d.get("title", "story")), "title": d.get("title", "Untitled"), "dek": d.get("dek", ""),
+        res = api("/api/drafts", {"site": s["id"], "slug": slugify((d.get("slug") if s["id"] == "ld" else "") or d.get("title", "story")), "title": d.get("title", "Untitled"), "dek": d.get("dek", ""),
                                  "status": "pending_review" if ok else "rejected_qc", "data": d, "image_id": image_id, "sources": srcs,
                                  "topic_key": " ".join(sorted(c["seed"]))[:300],
                                  "qc": {"gates": gates, "score": c["score"], "demand": dem, "tries": tries, "words_first": words1, "usage": usage},
